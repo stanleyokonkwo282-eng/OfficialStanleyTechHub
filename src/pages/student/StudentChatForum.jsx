@@ -88,10 +88,12 @@ const senderIdOf = (m) => {
 };
 
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+const editRevisionOf = (m) => Number.isSafeInteger(m?.editRevision) && m.editRevision >= 0 ? m.editRevision : 0;
 
 const sameMessage = (a, b) =>
   !!b && a._id === b._id && a.content === b.content && a.messageType === b.messageType &&
-  a.createdAt === b.createdAt && sameId(senderIdOf(a), senderIdOf(b));
+  a.createdAt === b.createdAt && a.editedAt === b.editedAt && editRevisionOf(a) === editRevisionOf(b) &&
+  sameId(senderIdOf(a), senderIdOf(b));
 
 const readBlobAsDataUrl = (blob) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -157,6 +159,10 @@ export default function StudentChatForum() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [inputMsg, setInputMsg] = useState("");
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [messageActionBusy, setMessageActionBusy] = useState(false);
   const [points, setPoints] = useState(user?.points ?? null);
   const [unlimitedChat, setUnlimitedChat] = useState(user?.unlimitedChat === true || user?.role === "admin");
   const [copied, setCopied] = useState(false);
@@ -189,8 +195,12 @@ export default function StudentChatForum() {
   const mutedRef = useRef(false);
   const pinsRef = useRef({});
   const sendingRef = useRef(false);
+  const messageActionBusyRef = useRef(false);
   const messageRevisionRef = useRef(0);
   const verifiedReferenceRef = useRef(null);
+  const deleteDialogRef = useRef(null);
+  const deleteCancelRef = useRef(null);
+  const editFormRef = useRef(null);
   const localVideoRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const messagesContainerRef = useRef(null);
@@ -200,7 +210,7 @@ export default function StudentChatForum() {
   const recordTimerRef = useRef(null);
   const isAtBottomRef = useRef(true);
   const lastReadCountRef = useRef(0);
-  const prevMsgCountRef = useRef(null);
+  const knownMessageIdsRef = useRef(null);
 
   // An unknown balance is not the same as a free 200 points. The server remains
   // authoritative; clamp negative display values without inventing a balance.
@@ -288,6 +298,32 @@ export default function StudentChatForum() {
     };
   }, [showTopUpModal, callOverlayVisible]);
 
+  // A deletion must be an explicit choice, usable with keyboard or touch. A
+  // call invitation and the existing top-up dialog take focus precedence.
+  useEffect(() => {
+    if (!deleteTarget || showTopUpModal || callOverlayVisible) return undefined;
+    const previousFocus = document.activeElement;
+    deleteCancelRef.current?.focus();
+    const handleDialogKeys = (event) => {
+      if (event.key === "Escape" && !messageActionBusyRef.current) {
+        setDeleteTarget(null);
+        return;
+      }
+      if (event.key !== "Tab" || !deleteDialogRef.current) return;
+      const controls = [...deleteDialogRef.current.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+      if (!controls.length) { event.preventDefault(); deleteDialogRef.current.focus(); return; }
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", handleDialogKeys);
+    return () => {
+      window.removeEventListener("keydown", handleDialogKeys);
+      if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+    };
+  }, [deleteTarget, showTopUpModal, callOverlayVisible]);
+
   useEffect(() => {
     if (isCameraCheck && localVideoRef.current && mediaStreamRef.current) {
       localVideoRef.current.srcObject = mediaStreamRef.current;
@@ -322,6 +358,18 @@ export default function StudentChatForum() {
     el.style.height = "auto";
     el.style.height = `${Math.min(140, Math.max(44, el.scrollHeight))}px`;
   }, [inputMsg, activePeer, isRecording, showMobileInbox]);
+
+  // Keep the edit controls visible above the composer, especially on phones,
+  // without scrolling the surrounding dashboard page.
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    const form = editFormRef.current;
+    if (!container || !form || !container.clientHeight) return;
+    const viewport = container.getBoundingClientRect();
+    const editor = form.getBoundingClientRect();
+    if (editor.bottom > viewport.bottom - 8) container.scrollTop += editor.bottom - viewport.bottom + 8;
+    else if (editor.top < viewport.top + 8) container.scrollTop -= viewport.top - editor.top + 8;
+  }, [editingMessage?.id, editingMessage?.conflicted, messages, showMobileInbox]);
 
   /* Verify a Paystack return once per reference, including in React StrictMode. */
   useEffect(() => {
@@ -388,25 +436,28 @@ export default function StudentChatForum() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchQuery, roleFilter, axiosSecure]);
 
-  /* Conversation loader + 5s polling. Never apply a response made before a send. */
+  /* Never apply a history response started before a send, edit, or deletion. */
   useEffect(() => {
     if (!activePeer) return undefined;
     let cancelled = false;
     let loading = false;
     const loadConversation = async () => {
-      if (loading || sendingRef.current) return;
+      if (loading || sendingRef.current || messageActionBusyRef.current) return;
       loading = true;
       const revision = messageRevisionRef.current;
       try {
         const res = await axiosSecure.get(`/forum/history/${encodeURIComponent(activePeer._id)}`);
-        if (cancelled || sendingRef.current || revision !== messageRevisionRef.current) return;
+        if (cancelled || sendingRef.current || messageActionBusyRef.current || revision !== messageRevisionRef.current) return;
         const fetched = Array.isArray(res.data?.data) ? res.data.data : [];
-        const lastSenderId = senderIdOf(fetched[fetched.length - 1]);
-        if (prevMsgCountRef.current !== null && fetched.length > prevMsgCountRef.current && lastSenderId && !sameId(lastSenderId, myId)) {
+        const knownIds = knownMessageIdsRef.current;
+        const hasNewIncoming = knownIds && fetched.some((m) => m._id && !knownIds.has(String(m._id)) && senderIdOf(m) && !sameId(senderIdOf(m), myId));
+        if (hasNewIncoming) {
           if (!muted) playMessageSound();
           showBrowserNotification("New message", `${activePeer?.name || "Someone"} sent you a message`);
         }
-        prevMsgCountRef.current = fetched.length;
+        const nextKnownIds = knownIds || new Set();
+        fetched.forEach((m) => { if (m._id) nextKnownIds.add(String(m._id)); });
+        knownMessageIdsRef.current = nextKnownIds;
         setMessages((prev) => prev.length === fetched.length && prev.every((m, i) => sameMessage(m, fetched[i])) ? prev : fetched);
         if (res.data?.currentUserId) setServerUserId(res.data.currentUserId);
         if (res.data?.points !== undefined) setPoints(res.data.points);
@@ -467,6 +518,103 @@ export default function StudentChatForum() {
       setIsSending(false);
       // Refresh immediately, including if the member switched conversations.
       setHistoryRefresh((value) => value + 1);
+    }
+  };
+
+  // Synchronous lock plus the shared revision prevents duplicate mutations and
+  // stops an older poll from restoring a message after an edit or deletion.
+  const beginMessageAction = () => {
+    if (messageActionBusyRef.current) return false;
+    messageActionBusyRef.current = true;
+    messageRevisionRef.current += 1;
+    setMessageActionBusy(true);
+    return true;
+  };
+
+  const finishMessageAction = () => {
+    messageRevisionRef.current += 1;
+    messageActionBusyRef.current = false;
+    if (mountedRef.current) {
+      setMessageActionBusy(false);
+      setHistoryRefresh((value) => value + 1);
+    }
+  };
+
+  const startEditingMessage = (message) => {
+    if (!activePeer || !message?._id || !sameId(senderIdOf(message), myId) ||
+      (message.messageType != null && message.messageType !== "text") ||
+      editingMessage || messageActionBusyRef.current) return;
+    setErrorMessage("");
+    setSuccessMessage("");
+    setEditingMessage({
+      id: message._id,
+      peerId: activePeer._id,
+      original: message.content || "",
+      draft: message.content || "",
+      revision: editRevisionOf(message),
+      conflicted: false,
+    });
+  };
+
+  const saveEditedMessage = async (event) => {
+    event.preventDefault();
+    const target = editingMessage;
+    const current = target && messages.find((m) => sameId(m._id, target.id));
+    if (!target || !sameId(activePeerIdRef.current, target.peerId) || !current || target.conflicted ||
+      editRevisionOf(current) !== target.revision || !target.draft.trim() || target.draft.trim().length > 10000 ||
+      !beginMessageAction()) return;
+    try {
+      setErrorMessage("");
+      const res = await axiosSecure.patch(`/forum/message/${encodeURIComponent(target.id)}`, {
+        content: target.draft.trim(), revision: target.revision,
+      });
+      const saved = res.data?.message;
+      if (res.data?.success !== true || !sameId(saved?._id, target.id)) throw new Error("Unconfirmed edit");
+      if (!mountedRef.current) return;
+      if (sameId(activePeerIdRef.current, target.peerId)) {
+        setMessages((prev) => prev.map((m) => sameId(m._id, target.id) ? { ...m, ...saved } : m));
+        setSuccessMessage("Message updated for both members. No extra points charged.");
+      }
+      setEditingMessage((currentEdit) => currentEdit && sameId(currentEdit.id, target.id) && sameId(currentEdit.peerId, target.peerId) ? null : currentEdit);
+    } catch (err) {
+      if (mountedRef.current && sameId(activePeerIdRef.current, target.peerId)) {
+        if (err.response?.status === 409) {
+          setEditingMessage((currentEdit) => currentEdit && sameId(currentEdit.id, target.id) ? { ...currentEdit, conflicted: true } : currentEdit);
+        }
+        setErrorMessage(err.response?.data?.error || "Could not confirm the edit. Check the conversation before retrying.");
+      }
+    } finally {
+      finishMessageAction();
+    }
+  };
+
+  const openDeleteMessage = (message) => {
+    if (!activePeer || !message?._id || !sameId(senderIdOf(message), myId) || editingMessage || messageActionBusyRef.current) return;
+    setErrorMessage("");
+    setSuccessMessage("");
+    setDeleteError("");
+    setDeleteTarget({ id: message._id, peerId: activePeer._id, isAudio: message.messageType === "audio" });
+  };
+
+  const deleteMessage = async (scope) => {
+    const target = deleteTarget;
+    if (!target || !["me", "everyone"].includes(scope) || !beginMessageAction()) return;
+    try {
+      setDeleteError("");
+      const res = await axiosSecure.delete(`/forum/message/${encodeURIComponent(target.id)}?scope=${scope}`);
+      if (res.data?.success !== true) throw new Error("Unconfirmed deletion");
+      if (!mountedRef.current) return;
+      if (sameId(activePeerIdRef.current, target.peerId)) {
+        setMessages((prev) => prev.filter((m) => !sameId(m._id, target.id)));
+        setSuccessMessage(scope === "me" ? "Deleted from your view. The other member can still see it." : "Deleted for both members in Messenger.");
+      }
+      setDeleteTarget((currentTarget) => currentTarget && sameId(currentTarget.id, target.id) ? null : currentTarget);
+    } catch (err) {
+      if (mountedRef.current && sameId(activePeerIdRef.current, target.peerId)) {
+        setDeleteError(err.response?.data?.error || "Could not confirm deletion. Check the conversation before retrying.");
+      }
+    } finally {
+      finishMessageAction();
     }
   };
 
@@ -719,17 +867,23 @@ export default function StudentChatForum() {
   };
 
   const openPeer = (peer) => {
+    if (sameId(activePeerIdRef.current, peer._id)) { setShowMobileInbox(false); return; }
+    if (messageActionBusyRef.current) { setErrorMessage("Please wait for the message change to finish."); return; }
+    if (editingMessage && editingMessage.draft !== editingMessage.original &&
+      !window.confirm("Discard your unsaved message edit and switch conversations?")) return;
     setShowMobileInbox(false);
-    if (sameId(activePeerIdRef.current, peer._id)) return;
     cancelRecording();
     stopCameraCheck();
     activePeerIdRef.current = peer._id;
     messageRevisionRef.current += 1;
-    prevMsgCountRef.current = null;
+    knownMessageIdsRef.current = null;
     isAtBottomRef.current = true;
     lastReadCountRef.current = 0;
     setJumpToBottomVisible(false);
     setMessages([]);
+    setEditingMessage(null);
+    setDeleteTarget(null);
+    setDeleteError("");
     setHistoryLoading(true);
     setInputMsg("");
     setActivePeer(peer);
@@ -811,6 +965,8 @@ export default function StudentChatForum() {
   });
 
   const dealCostLabel = unlimitedChat ? "∞ plan — messaging, voice notes & calls are free" : `1 Pt per text · 5 Pts per voice note · Calls free${balance === null ? "" : ` · Balance ${balance} Pts`}`;
+  const orphanedEdit = editingMessage && sameId(editingMessage.peerId, activePeer?._id) && !historyLoading &&
+    !messages.some((m) => sameId(m._id, editingMessage.id));
 
   return (
     <div className="relative h-[calc(100vh-144px)] h-[calc(100dvh-144px)] md:h-[calc(100vh-80px)] md:h-[calc(100dvh-80px)] bg-[#05070c] text-white flex flex-col rounded-2xl sm:rounded-3xl overflow-hidden border border-amber-500/15 m-2 sm:m-3 shadow-[0_0_60px_-15px_rgba(245,158,11,0.25)]">
@@ -843,7 +999,7 @@ export default function StudentChatForum() {
         <div className="flex items-center gap-2.5 min-w-0">
           <CoinIcon className="w-7 h-7 shrink-0" />
           <div className="min-w-0">
-            <h1 className="text-[13px] sm:text-sm font-black tracking-tight leading-none bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200 bg-clip-text text-transparent">Academy Messenger</h1>
+            <h1 className="truncate text-[13px] sm:text-sm font-black tracking-tight leading-none bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200 bg-clip-text text-transparent">Academy Messenger</h1>
             <p className="text-[9px] text-zinc-500 font-semibold mt-0.5 hidden sm:block">Member-to-member · points-powered</p>
           </div>
         </div>
@@ -1018,7 +1174,7 @@ export default function StudentChatForum() {
                     <Link to={`/dashboard/profile/${activePeer._id}`} className="hover:text-amber-300 transition">
                       <h3 className="text-[13px] sm:text-sm font-bold text-white leading-tight truncate">{activePeer.name}</h3>
                     </Link>
-                    <span className="text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">{activePeer.role || "Student"} · Academy member</span>
+                    <span className="block truncate whitespace-nowrap text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">{activePeer.role || "Student"} · Academy member</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -1091,28 +1247,77 @@ export default function StudentChatForum() {
                   const m = row.m;
                   const isMe = sameId(senderIdOf(m), myId);
                   const isAudio = m.messageType === "audio";
+                  const isEditable = m.messageType == null || m.messageType === "text";
+                  const isEditing = editingMessage && sameId(editingMessage.id, m._id) && sameId(editingMessage.peerId, activePeer._id);
+                  const editConflict = isEditing && (editingMessage.conflicted || editRevisionOf(m) !== editingMessage.revision);
                   return (
-                    <div key={m._id || row.idx} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[78%] sm:max-w-md group ${isMe ? "items-end" : "items-start"} flex flex-col`}>
-                        <div className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${isMe ? "bg-gradient-to-br from-amber-400 to-amber-600 text-zinc-950 font-medium rounded-br-md shadow-amber-500/10" : "bg-zinc-800/90 text-zinc-100 border border-white/5 rounded-bl-md"}`}>
-                          {isAudio ? (
-                            <div className="flex items-center gap-2.5 py-0.5">
-                              <WaveformIcon bars={4} tone={isMe ? "text-amber-900" : "text-amber-400"} />
-                              <audio src={m.content} controls preload="none" className="h-8 w-40 sm:w-52" aria-label="Voice note" />
+                    <div key={m._id || row.idx} data-message-id={m._id || undefined} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
+                      <div className={`max-w-[86%] sm:max-w-md min-w-0 ${isMe ? "items-end" : "items-start"} flex flex-col`}>
+                        {isEditing ? (
+                          <form ref={editFormRef} onSubmit={saveEditedMessage} className="w-[min(72vw,20rem)] max-w-full rounded-2xl border border-amber-400/40 bg-zinc-900 p-3 shadow-lg">
+                            <label htmlFor={`edit-${m._id}`} className="block text-[11px] font-bold text-amber-300 mb-2">Edit message</label>
+                            <textarea
+                              id={`edit-${m._id}`}
+                              aria-label="Edit message text"
+                              aria-describedby={`edit-help-${m._id}`}
+                              autoFocus
+                              rows={3}
+                              maxLength={10000}
+                              value={editingMessage.draft}
+                              disabled={messageActionBusy}
+                              onChange={(event) => {
+                                const draft = event.target.value;
+                                setEditingMessage((currentEdit) => currentEdit && sameId(currentEdit.id, m._id) ? { ...currentEdit, draft } : currentEdit);
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape" && !messageActionBusyRef.current) { event.preventDefault(); setEditingMessage(null); }
+                              }}
+                              className="w-full resize-y max-h-48 min-h-20 rounded-xl border border-white/15 bg-zinc-950 px-3 py-2 text-xs leading-relaxed text-white focus:outline-none focus:border-amber-400 disabled:opacity-60"
+                            />
+                            <p id={`edit-help-${m._id}`} className="mt-1 text-[10px] leading-snug text-zinc-400">Changes appear for both members. No extra points.</p>
+                            {editConflict && <p role="alert" className="mt-2 text-[11px] text-amber-200">This message changed elsewhere. Copy your draft, cancel, then edit the latest version.</p>}
+                            <div className="mt-2 flex justify-end gap-2">
+                              <button type="button" disabled={messageActionBusy} onClick={() => setEditingMessage(null)} className="min-h-9 rounded-xl px-3 text-[11px] font-bold text-zinc-300 hover:bg-white/10 disabled:opacity-40">Cancel</button>
+                              <button type="submit" disabled={messageActionBusy || editConflict || !editingMessage.draft.trim()} className="min-h-9 rounded-xl bg-amber-400 px-3 text-[11px] font-black text-zinc-950 hover:bg-amber-300 disabled:opacity-40">{messageActionBusy ? "Saving…" : "Save changes"}</button>
                             </div>
-                          ) : (
-                            <span className="whitespace-pre-wrap break-words">{m.content}</span>
+                          </form>
+                        ) : (
+                          <div className={`max-w-full px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${isMe ? "bg-gradient-to-br from-amber-400 to-amber-600 text-zinc-950 font-medium rounded-br-md shadow-amber-500/10" : "bg-zinc-800/90 text-zinc-100 border border-white/5 rounded-bl-md"}`}>
+                            {isAudio ? (
+                              <div className="flex items-center gap-2.5 py-0.5 min-w-0">
+                                <WaveformIcon bars={4} tone={isMe ? "text-amber-900" : "text-amber-400"} />
+                                <audio src={m.content} controls preload="none" className="h-8 w-36 sm:w-52 max-w-full" aria-label="Voice note" />
+                              </div>
+                            ) : (
+                              <span className="whitespace-pre-wrap break-words">{m.content}</span>
+                            )}
+                          </div>
+                        )}
+                        <div className={`flex items-center gap-1 px-1 ${isMe ? "justify-end" : ""}`}>
+                          <span className="text-[10px] text-zinc-500 font-semibold whitespace-nowrap">{m.editedAt && <span>Edited · </span>}{fmtTime(m.createdAt)}</span>
+                          {isMe && m._id && !isEditing && (
+                            <>
+                              {isEditable && <button type="button" onClick={() => startEditingMessage(m)} disabled={messageActionBusy || !!editingMessage} aria-label="Edit message" title="Edit this message" className="min-w-11 min-h-9 px-2 rounded-lg text-[10px] font-bold text-amber-300/80 hover:text-amber-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-30">Edit</button>}
+                              <button type="button" onClick={() => openDeleteMessage(m)} disabled={messageActionBusy || !!editingMessage} aria-label="Delete message" title="Delete this message" className="min-w-11 min-h-9 px-2 rounded-lg text-[10px] font-bold text-zinc-400 hover:text-rose-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-30">Delete</button>
+                            </>
                           )}
                         </div>
-                        <span className={`text-[10px] text-zinc-500 font-semibold mt-1 px-1 ${isMe ? "text-right" : ""}`}>{fmtTime(m.createdAt)}</span>
                       </div>
                     </div>
                   );
                 })}
               </div>
 
+              {orphanedEdit && (
+                <div role="status" className="shrink-0 max-h-44 overflow-y-auto border-t border-amber-500/25 bg-zinc-900 px-3 py-2 text-xs">
+                  <p className="font-bold text-amber-200">This message is no longer available. Copy your unsaved draft before closing.</p>
+                  <textarea aria-label="Unsaved edit draft" readOnly value={editingMessage.draft} rows={2} className="mt-2 w-full resize-y rounded-lg border border-white/15 bg-zinc-950 p-2 text-xs text-white" />
+                  <button type="button" onClick={() => setEditingMessage(null)} className="mt-1 min-h-9 rounded-lg px-3 text-[11px] font-bold text-amber-300 hover:bg-white/10">Close edit</button>
+                </div>
+              )}
+
               {/* Quick openers — first-message starters for a fresh thread */}
-              {!historyLoading && messages.length === 0 && (
+              {!historyLoading && messages.length === 0 && !editingMessage && (
                 <div className="shrink-0 px-3 sm:px-4 pb-2 bg-[#0b0f17]">
                   <div className="flex flex-wrap gap-1.5">
                     {QUICK_OPENERS.map((opener) => (
@@ -1185,7 +1390,7 @@ export default function StudentChatForum() {
                   </div>
                 )}
                 <div className="flex items-center justify-between mt-1.5 px-1">
-                  <span className="text-[8px] sm:text-[9px] text-zinc-600 font-semibold">{isSending ? "Sending…" : isPreparingRecording ? "Preparing microphone…" : <>Enter to send · Shift+Enter for new line · {unlimitedChat ? "∞ free" : balance === null ? "balance unavailable" : `balance ${balance} Pts`}</>}</span>
+                  <span className="text-[8px] sm:text-[9px] text-zinc-600 font-semibold">{isSending ? "Sending…" : isPreparingRecording ? "Preparing microphone…" : <><span className="hidden sm:inline">Enter to send · Shift+Enter for new line · </span>{unlimitedChat ? "∞ free" : balance === null ? "balance unavailable" : `balance ${balance} Pts`}</>}</span>
                   <span className="text-[8px] sm:text-[9px] text-zinc-700 font-semibold">Members only · be respectful</span>
                 </div>
               </form>
@@ -1221,6 +1426,31 @@ export default function StudentChatForum() {
       </div>
 
       <ForumCallOverlay key={calling.call?.id || calling.incoming?.id || "idle"} calling={calling} onAccept={acceptIncomingCall} />
+
+      {/* Confirm the scope before any irreversible deletion. */}
+      {deleteTarget && !showTopUpModal && !callOverlayVisible && (
+        <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="delete-message-title" aria-describedby="delete-message-help" aria-busy={messageActionBusy}>
+          <div ref={deleteDialogRef} tabIndex={-1} className="w-full max-w-sm max-h-full overflow-y-auto rounded-3xl border border-amber-500/25 bg-[#0d111a] p-4 sm:p-5 shadow-2xl outline-none">
+            <h3 id="delete-message-title" className="text-base font-black text-white">Delete {deleteTarget.isAudio ? "voice note" : "message"}?</h3>
+            <p id="delete-message-help" className="mt-1.5 text-xs leading-relaxed text-zinc-400">Choose who should no longer see it. The original point charge stays the same.</p>
+            {deleteError && <p role="alert" className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">{deleteError}</p>}
+            <div className="mt-4 space-y-2">
+              <button type="button" disabled={messageActionBusy} onClick={() => deleteMessage("me")} aria-label="Delete for me" aria-describedby="delete-for-me-help" className="w-full min-h-12 rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-left hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-50">
+                <span className="block text-xs font-bold text-white">Delete for me</span>
+                <span id="delete-for-me-help" className="block mt-0.5 text-[10px] leading-snug text-zinc-400">Only your view changes; the other member can still see it.</span>
+              </button>
+              <button type="button" disabled={messageActionBusy} onClick={() => deleteMessage("everyone")} aria-label="Delete for everyone" aria-describedby="delete-for-everyone-help" className="w-full min-h-12 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5 text-left hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-300 disabled:opacity-50">
+                <span className="block text-xs font-bold text-rose-200">Delete for everyone</span>
+                <span id="delete-for-everyone-help" className="block mt-0.5 text-[10px] leading-snug text-rose-200/70">Remove it from both Messenger views. They may already have seen or saved it.</span>
+              </button>
+            </div>
+            {messageActionBusy && <p role="status" className="mt-2 text-[10px] font-semibold text-amber-300">Deleting…</p>}
+            <div className="mt-3 flex justify-end">
+              <button ref={deleteCancelRef} type="button" aria-label="Cancel deletion" disabled={messageActionBusy} onClick={() => setDeleteTarget(null)} className="min-h-10 rounded-xl px-4 text-xs font-bold text-zinc-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-40">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── TOP-UP MODAL ─────────────────────────────────────────── */}
       {showTopUpModal && !callOverlayVisible && (
