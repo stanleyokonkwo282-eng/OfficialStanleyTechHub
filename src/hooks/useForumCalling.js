@@ -88,8 +88,8 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
     };
   }, [finish]);
 
-  // Ring only while Messenger is open. A recipient can accept or decline;
-  // opening the invitation never turns on their camera or microphone.
+  // The calling provider lives above routes: any signed-in page can receive an
+  // invitation. Opening it never turns on a microphone or camera.
   useEffect(() => {
     let cancelled = false;
     let loading = false;
@@ -105,10 +105,31 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       } catch { /* Existing messaging remains available if call signaling is offline. */ }
       finally { loading = false; }
     };
+    const onVisible = () => { if (document.visibilityState === "visible") pollIncoming(); };
+    const onPush = (event) => { if (event.data?.kind === "academy-call-push") pollIncoming(); };
     pollIncoming();
     const interval = setInterval(pollIncoming, 5000);
-    return () => { cancelled = true; clearInterval(interval); };
+    document.addEventListener("visibilitychange", onVisible);
+    navigator.serviceWorker?.addEventListener("message", onPush);
+    return () => {
+      cancelled = true; clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      navigator.serviceWorker?.removeEventListener("message", onPush);
+    };
   }, [axiosSecure]);
+
+  // A network outage must not leave an expired invitation ringing forever.
+  useEffect(() => {
+    if (!incoming?.id || !incoming.ringExpiresAt) return undefined;
+    const delay = Math.max(0, new Date(incoming.ringExpiresAt).getTime() - Date.now());
+    if (!Number.isFinite(delay)) return undefined;
+    const id = incoming.id;
+    const timer = setTimeout(() => {
+      if (incomingRef.current?.id === id) incomingRef.current = null;
+      setIncoming((previous) => previous?.id === id ? null : previous);
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [incoming?.id, incoming?.ringExpiresAt]);
 
   const flushCandidates = useCallback(async (session) => {
     if (!session.serverReady || session.closed || session.flushing || !session.candidates.length) return;
@@ -142,6 +163,18 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
     }
   }, []);
 
+  // Record a connected duration only once each browser actually reports a
+  // WebRTC connection. Retry on subsequent polls if the acknowledgement fails.
+  const reportConnected = useCallback(async (session) => {
+    if (session.closed || !session.serverReady || !session.connected || session.connectedReported || session.reportingConnection) return;
+    session.reportingConnection = true;
+    try {
+      await axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/connected`, {});
+      session.connectedReported = true;
+    } catch { /* retry while the session is active */ }
+    finally { session.reportingConnection = false; }
+  }, [axiosSecure]);
+
   const pollCall = useCallback(async (session) => {
     if (session.closed || !session.serverReady || session.polling) return;
     session.polling = true;
@@ -153,6 +186,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       session.failures = 0;
       if (session.connected && connectionStatus(session.pc) === "connected") {
         updateCall(session, { phase: "connected" });
+        reportConnected(session);
       }
       if (["declined", "ended", "expired"].includes(remote.status)) {
         const notice = remote.status === "declined" ? "The member declined your call." : remote.status === "expired" ? "The call invitation expired." : "The call ended.";
@@ -175,7 +209,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
         else if (session.connected) updateCall(session, { phase: "reconnecting" });
       }
     } finally { session.polling = false; }
-  }, [applyCandidates, axiosSecure, finish, flushCandidates, updateCall]);
+  }, [applyCandidates, axiosSecure, finish, flushCandidates, reportConnected, updateCall]);
 
   const preparePeer = useCallback((session, iceServers) => {
     const pc = new RTCPeerConnection({ iceServers });
@@ -214,17 +248,19 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
         if (session.disconnectTimer) clearTimeout(session.disconnectTimer);
         session.disconnectTimer = null;
         updateCall(session, { phase: "connected" });
+        reportConnected(session);
       }
     };
     pc.onconnectionstatechange = connectionChanged;
     pc.oniceconnectionstatechange = connectionChanged;
     return pc;
-  }, [finish, flushCandidates, updateCall]);
+  }, [finish, flushCandidates, reportConnected, updateCall]);
 
   const createSession = useCallback((id, peer, callType, direction) => ({
     id, peer, callType, direction, pc: null, localStream: null, remoteStream: null,
     candidates: [], seen: new Set(), serverReady: false, invitationRequested: false,
     polling: false, flushing: false, failures: 0, connected: false, closed: false,
+    connectedReported: false, reportingConnection: false,
     acceptedConfirmed: false, timer: null, disconnectTimer: null,
   }), []);
 

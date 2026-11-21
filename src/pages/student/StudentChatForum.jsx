@@ -2,9 +2,8 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import useAuth from "../../hooks/useAuth";
-import useForumCalling from "../../hooks/useForumCalling";
-import ForumCallOverlay from "../../components/common/ForumCallOverlay";
-import { playMessageSound, showBrowserNotification } from "../../utils/sound";
+import { useCalling } from "../../providers/ForumCallingContext";
+import { isSoundEnabled, setSoundEnabled, subscribeSoundEnabled } from "../../utils/sound";
 import { canUse, onConsentChange, openCookieSettings } from "../../utils/cookieConsent";
 
 /* Academy Messenger — premium member-to-member chat.
@@ -92,7 +91,7 @@ const editRevisionOf = (m) => Number.isSafeInteger(m?.editRevision) && m.editRev
 
 const sameMessage = (a, b) =>
   !!b && a._id === b._id && a.content === b.content && a.messageType === b.messageType &&
-  a.createdAt === b.createdAt && a.editedAt === b.editedAt && editRevisionOf(a) === editRevisionOf(b) &&
+  a.createdAt === b.createdAt && a.editedAt === b.editedAt && a.deliveredAt === b.deliveredAt && a.deliveryTracked === b.deliveryTracked && editRevisionOf(a) === editRevisionOf(b) &&
   sameId(senderIdOf(a), senderIdOf(b));
 
 const readBlobAsDataUrl = (blob) => new Promise((resolve, reject) => {
@@ -176,12 +175,12 @@ export default function StudentChatForum() {
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [isCameraCheck, setIsCameraCheck] = useState(false);
   const [isCameraLoading, setIsCameraLoading] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(() => !isSoundEnabled());
   const [pins, setPins] = useState({});
   const [preferencesAllowed, setPreferencesAllowed] = useState(() => canUse("preferences"));
   const [showMobileInbox, setShowMobileInbox] = useState(true);
   const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
-  const calling = useForumCalling(axiosSecure, setErrorMessage, setSuccessMessage);
+  const calling = useCalling();
   const callOverlayVisible = !!(calling.call || calling.incoming);
 
   const mountedRef = useRef(false);
@@ -192,7 +191,6 @@ export default function StudentChatForum() {
   const cameraRequestRef = useRef(0);
   const cameraPendingRef = useRef(false);
   const topupBusyRef = useRef(false);
-  const mutedRef = useRef(false);
   const pinsRef = useRef({});
   const sendingRef = useRef(false);
   const messageActionBusyRef = useRef(false);
@@ -210,7 +208,6 @@ export default function StudentChatForum() {
   const recordTimerRef = useRef(null);
   const isAtBottomRef = useRef(true);
   const lastReadCountRef = useRef(0);
-  const knownMessageIdsRef = useRef(null);
 
   // An unknown balance is not the same as a free 200 points. The server remains
   // authoritative; clamp negative display values without inventing a balance.
@@ -239,41 +236,32 @@ export default function StudentChatForum() {
     };
   }, []);
 
-  /* Pins and the chat mute are optional preferences, scoped to the signed-in member. */
+  /* Pins are member-scoped; the sound toggle is shared across the whole site. */
   useEffect(() => {
-    const muteKey = myId ? `cha_chat_mute_v1_${encodeURIComponent(String(myId))}` : null;
     const pinsKey = myId ? `cha_chat_pins_v1_${encodeURIComponent(String(myId))}` : null;
     const allowed = canUse("preferences");
     setPreferencesAllowed(allowed);
     if (!allowed) clearChatPreferenceStorage();
-    let savedMute = false;
     let savedPins = {};
-    if (allowed && muteKey && pinsKey) {
+    if (allowed && pinsKey) {
       try {
-        savedMute = localStorage.getItem(muteKey) === "1";
         const parsed = JSON.parse(localStorage.getItem(pinsKey) || "{}");
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) savedPins = parsed;
       } catch { /* unavailable or invalid storage: use session defaults */ }
     }
-    mutedRef.current = savedMute;
     pinsRef.current = savedPins;
-    setMuted(savedMute);
     setPins(savedPins);
-
     return onConsentChange((consent) => {
       const nextAllowed = consent?.preferences === true;
       setPreferencesAllowed(nextAllowed);
-      if (!nextAllowed) {
-        clearChatPreferenceStorage();
-        return;
-      }
-      if (!muteKey || !pinsKey) return;
-      try {
-        localStorage.setItem(muteKey, mutedRef.current ? "1" : "0");
-        localStorage.setItem(pinsKey, JSON.stringify(pinsRef.current));
-      } catch { /* preferences remain available for this session */ }
+      if (!nextAllowed) { clearChatPreferenceStorage(); return; }
+      if (!pinsKey) return;
+      try { localStorage.setItem(pinsKey, JSON.stringify(pinsRef.current)); }
+      catch { /* preferences remain available for this session */ }
     });
   }, [myId]);
+
+  useEffect(() => subscribeSoundEnabled((enabled) => setMuted(!enabled)), []);
 
   useEffect(() => {
     // Only the foreground dialog may trap focus. The top-up dialog is hidden
@@ -449,15 +437,6 @@ export default function StudentChatForum() {
         const res = await axiosSecure.get(`/forum/history/${encodeURIComponent(activePeer._id)}`);
         if (cancelled || sendingRef.current || messageActionBusyRef.current || revision !== messageRevisionRef.current) return;
         const fetched = Array.isArray(res.data?.data) ? res.data.data : [];
-        const knownIds = knownMessageIdsRef.current;
-        const hasNewIncoming = knownIds && fetched.some((m) => m._id && !knownIds.has(String(m._id)) && senderIdOf(m) && !sameId(senderIdOf(m), myId));
-        if (hasNewIncoming) {
-          if (!muted) playMessageSound();
-          showBrowserNotification("New message", `${activePeer?.name || "Someone"} sent you a message`);
-        }
-        const nextKnownIds = knownIds || new Set();
-        fetched.forEach((m) => { if (m._id) nextKnownIds.add(String(m._id)); });
-        knownMessageIdsRef.current = nextKnownIds;
         setMessages((prev) => prev.length === fetched.length && prev.every((m, i) => sameMessage(m, fetched[i])) ? prev : fetched);
         if (res.data?.currentUserId) setServerUserId(res.data.currentUserId);
         if (res.data?.points !== undefined) setPoints(res.data.points);
@@ -475,16 +454,9 @@ export default function StudentChatForum() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [activePeer, axiosSecure, myId, muted, historyRefresh]);
+  }, [activePeer, axiosSecure, historyRefresh]);
 
-  const toggleMute = () => {
-    const next = !mutedRef.current;
-    mutedRef.current = next;
-    setMuted(next);
-    if (myId && canUse("preferences")) {
-      try { localStorage.setItem(`cha_chat_mute_v1_${encodeURIComponent(String(myId))}`, next ? "1" : "0"); } catch { /* session only */ }
-    }
-  };
+  const toggleMute = () => setSoundEnabled(muted);
 
   const togglePin = (peerId) => {
     const next = { ...pinsRef.current, [peerId]: !pinsRef.current[peerId] };
@@ -857,14 +829,19 @@ export default function StudentChatForum() {
     calling.start(activePeer, type);
   };
 
-  const acceptIncomingCall = () => {
-    cancelRecording();
-    stopCameraCheck();
-    setShowTopUpModal(false);
-    setErrorMessage("");
-    setSuccessMessage("");
-    calling.accept();
-  };
+  // The site-wide call overlay accepts independently of this page. Release a
+  // local voice-note recording or camera preview before acquiring call media.
+  useEffect(() => {
+    const prepareForIncomingCall = () => {
+      cancelRecording();
+      stopCameraCheck();
+      setShowTopUpModal(false);
+      setErrorMessage("");
+      setSuccessMessage("");
+    };
+    window.addEventListener("academy:accept-call", prepareForIncomingCall);
+    return () => window.removeEventListener("academy:accept-call", prepareForIncomingCall);
+  });
 
   const openPeer = (peer) => {
     if (sameId(activePeerIdRef.current, peer._id)) { setShowMobileInbox(false); return; }
@@ -876,7 +853,6 @@ export default function StudentChatForum() {
     stopCameraCheck();
     activePeerIdRef.current = peer._id;
     messageRevisionRef.current += 1;
-    knownMessageIdsRef.current = null;
     isAtBottomRef.current = true;
     lastReadCountRef.current = 0;
     setJumpToBottomVisible(false);
@@ -1178,10 +1154,10 @@ export default function StudentChatForum() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                  <button type="button" onClick={() => startPeerCall("audio")} aria-label="Start voice call" title="Start a free voice call — both members must have Messenger open" className="p-2 sm:p-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 transition">
+                  <button type="button" onClick={() => startPeerCall("audio")} aria-label="Start voice call" title="Start a free voice call — both members must keep Academy open" className="p-2 sm:p-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 transition">
                     <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7l.4 2.8a2 2 0 0 1-.6 1.7L8.6 10.5a16 16 0 0 0 4.9 4.9l1.3-1.3a2 2 0 0 1 1.7-.6l2.8.4a2 2 0 0 1 1.7 2Z"/></svg>
                   </button>
-                  <button type="button" onClick={() => startPeerCall("video")} aria-label="Start video call" title="Start a free video call — both members must have Messenger open" className="p-2 sm:p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition">
+                  <button type="button" onClick={() => startPeerCall("video")} aria-label="Start video call" title="Start a free video call — both members must keep Academy open" className="p-2 sm:p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition">
                     <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></svg>
                   </button>
                   <button
@@ -1294,7 +1270,7 @@ export default function StudentChatForum() {
                           </div>
                         )}
                         <div className={`flex items-center gap-1 px-1 ${isMe ? "justify-end" : ""}`}>
-                          <span className="text-[10px] text-zinc-500 font-semibold whitespace-nowrap">{m.editedAt && <span>Edited · </span>}{fmtTime(m.createdAt)}</span>
+                          <span className="text-[10px] text-zinc-500 font-semibold whitespace-nowrap">{m.editedAt && <span>Edited · </span>}{fmtTime(m.createdAt)}{isMe && m.deliveryTracked && <span title="Delivered means the recipient's app received it, not that it was read."> · {m.deliveredAt ? "Delivered" : "Sent"}</span>}</span>
                           {isMe && m._id && !isEditing && (
                             <>
                               {isEditable && <button type="button" onClick={() => startEditingMessage(m)} disabled={messageActionBusy || !!editingMessage} aria-label="Edit message" title="Edit this message" className="min-w-11 min-h-9 px-2 rounded-lg text-[10px] font-bold text-amber-300/80 hover:text-amber-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-30">Edit</button>}
@@ -1425,7 +1401,7 @@ export default function StudentChatForum() {
         </main>
       </div>
 
-      <ForumCallOverlay key={calling.call?.id || calling.incoming?.id || "idle"} calling={calling} onAccept={acceptIncomingCall} />
+      {/* The call overlay is mounted above all routes, not inside Messenger. */}
 
       {/* Confirm the scope before any irreversible deletion. */}
       {deleteTarget && !showTopUpModal && !callOverlayVisible && (

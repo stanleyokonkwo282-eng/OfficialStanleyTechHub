@@ -130,6 +130,11 @@ export default function DashboardSidebar() {
           </NavLink>
         )}
         {user && (
+          <NavLink to="/dashboard/call-notifications" className={linkStyle}>
+            <LinkTile title="Call Notifications"><FaBell /></LinkTile>
+          </NavLink>
+        )}
+        {user && (
           <NavLink to="/dashboard/referrals" className={linkStyle}>
             <LinkTile title="My Referrals">
               <LuShare2 />

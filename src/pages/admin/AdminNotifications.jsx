@@ -27,7 +27,7 @@ export default function AdminNotifications() {
   };
 
   const handleMarkAll = async () => {
-    await markAllAsRead?.();
+    await markAllAsRead?.("admin");
     refetch();
   };
 

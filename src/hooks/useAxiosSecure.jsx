@@ -12,6 +12,8 @@ const axiosSecure = axios.create({
 axiosSecure.interceptors.request.use(
   async (config) => {
     const currentUser = auth?.currentUser;
+    // A response from an old account must never redirect or sign out a new one.
+    config._requestAuthUid = currentUser?.uid || null;
     if (currentUser) {
       try {
         const token = await currentUser.getIdToken();
@@ -30,9 +32,13 @@ axiosSecure.interceptors.response.use(
   async (error) => {
     const status = error?.response?.status;
     const originalRequest = error.config;
+    if (auth && originalRequest && Object.prototype.hasOwnProperty.call(originalRequest, "_requestAuthUid") &&
+        (auth.currentUser?.uid || null) !== originalRequest._requestAuthUid) {
+      return Promise.reject(error);
+    }
 
     if (status === 403) {
-      window.location.href = "/unauthorized";
+      if (!originalRequest?.skipAuthRedirect) window.location.href = "/unauthorized";
       return Promise.reject(error);
     }
 
@@ -55,12 +61,16 @@ axiosSecure.interceptors.response.use(
       if (currentUser) {
         try {
           const freshToken = await currentUser.getIdToken(true);
+          if (auth?.currentUser?.uid !== currentUser.uid) return Promise.reject(error);
           originalRequest.headers.Authorization = `Bearer ${freshToken}`;
           return axiosSecure(originalRequest);
         } catch (refreshErr) {
           console.error("Token refresh failed:", refreshErr.message);
         }
       }
+      // If authentication changed during the refresh attempt, leave the new
+      // session alone instead of signing it out for an old request's failure.
+      if (auth && (auth.currentUser?.uid || null) !== originalRequest._requestAuthUid) return Promise.reject(error);
       // Refresh failed, or there's genuinely no user — real logout.
       // Guard `auth` (it is null when VITE_FIREBASE_* env vars are missing).
       if (auth) {

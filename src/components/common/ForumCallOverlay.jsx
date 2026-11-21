@@ -14,11 +14,12 @@ export default function ForumCallOverlay({ calling, onAccept }) {
   const localRef = useRef(null);
   const remoteRef = useRef(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const visible = !!(call || incoming);
   const hasCall = !!call;
 
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!visible || (hasCall && minimized)) return undefined;
     const previous = document.activeElement;
     const dialog = dialogRef.current;
     const first = dialog?.querySelector("button:not([disabled])");
@@ -36,7 +37,7 @@ export default function ForumCallOverlay({ calling, onAccept }) {
       window.removeEventListener("keydown", trap);
       if (previous?.isConnected && typeof previous.focus === "function") previous.focus();
     };
-  }, [visible, hasCall]);
+  }, [visible, hasCall, minimized]);
 
   useEffect(() => {
     if (localRef.current) localRef.current.srcObject = call?.localStream || null;
@@ -56,7 +57,7 @@ export default function ForumCallOverlay({ calling, onAccept }) {
   if (!visible) return null;
   if (!call && incoming) {
     return (
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Incoming call" className="absolute inset-0 z-[80] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Incoming call" className="fixed inset-0 z-[200] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
         <div className="w-full max-w-sm rounded-3xl border border-amber-500/30 bg-[#10131c] p-6 text-center shadow-2xl shadow-amber-500/10">
           <div className="w-20 h-20 mx-auto rounded-3xl bg-gradient-to-br from-purple-500/40 to-amber-500/20 border border-amber-400/30 flex items-center justify-center text-3xl font-black text-amber-100 overflow-hidden">
             {incoming.peer?.photoURL ? <img src={incoming.peer.photoURL} alt="" className="w-full h-full object-cover" /> : (incoming.peer?.name?.[0]?.toUpperCase() || "A")}
@@ -75,13 +76,16 @@ export default function ForumCallOverlay({ calling, onAccept }) {
   }
 
   return (
-    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Academy call" data-call-phase={call.phase} className="absolute inset-0 z-[80] bg-[#070a11] flex flex-col overflow-hidden">
+    <div ref={dialogRef} role="dialog" aria-modal={!minimized} aria-label="Academy call" data-call-phase={call.phase} data-call-minimized={minimized ? "true" : "false"} className={`fixed z-[200] bg-[#070a11] flex flex-col overflow-hidden ${minimized ? "bottom-3 right-3 w-[calc(100vw-1.5rem)] max-w-sm h-80 rounded-2xl border border-white/20 shadow-2xl" : "inset-0"}`}>
       <div className="shrink-0 flex justify-between items-center gap-3 px-4 py-3 border-b border-white/10 bg-[#10131c]">
         <div className="min-w-0">
           <p className="text-[10px] font-black uppercase tracking-[0.18em] text-amber-400">Academy {call.callType === "video" ? "video" : "voice"} · free</p>
           <h2 className="text-sm font-bold text-white truncate">{call.peer?.name || "Academy member"}</h2>
         </div>
-        <span role="status" className={`max-w-[50%] text-right text-[10px] font-bold ${call.phase === "connected" ? "text-emerald-400" : "text-zinc-400"}`}>{phaseText(call)}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span role="status" className={`max-w-32 text-right text-[10px] font-bold ${call.phase === "connected" ? "text-emerald-400" : "text-zinc-400"}`}>{phaseText(call)}</span>
+          <button type="button" onClick={() => setMinimized((value) => !value)} className="rounded-lg border border-white/20 px-2 py-1.5 text-[10px] font-bold text-white hover:bg-white/10" aria-label={minimized ? "Expand call" : "Minimize call to browse"}>{minimized ? "Expand" : "Minimize"}</button>
+        </div>
       </div>
       <div className="flex-1 min-h-0 relative bg-[radial-gradient(circle_at_center,rgba(168,85,247,0.12),transparent_60%)] flex items-center justify-center overflow-hidden">
         {call.callType === "video" ? (
@@ -101,7 +105,7 @@ export default function ForumCallOverlay({ calling, onAccept }) {
           {call.callType === "video" && <button type="button" onClick={toggleCamera} disabled={!call.localStream} aria-label={cameraOn ? "Turn camera off" : "Turn camera on"} className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-xs font-bold hover:bg-white/10 disabled:opacity-40">{cameraOn ? "Camera off" : "Camera on"}</button>}
           <button type="button" onClick={end} aria-label="End call" className="px-5 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-black hover:bg-rose-500">End call</button>
         </div>
-        <p className="text-center text-[9px] text-zinc-500 mt-2 leading-relaxed">Free · Both members must keep Messenger open · Peer-to-peer may share network addresses{call.relayConfigured === false ? " · Some networks may require a relay" : ""}</p>
+        <p className="text-center text-[9px] text-zinc-500 mt-2 leading-relaxed">Free · Keep Academy open; minimize to browse · Peer-to-peer may share network addresses{call.relayConfigured === false ? " · Some networks may require a relay" : ""}</p>
       </div>
     </div>
   );

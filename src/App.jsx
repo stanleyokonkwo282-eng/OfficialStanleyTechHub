@@ -11,20 +11,23 @@ import Navbar from "./components/common/Navbar";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 import { AuthProvider } from "./providers/AuthProvider";
 import { NotificationProvider } from "./providers/NotificationContext";
+import { ForumCallingProvider } from "./providers/ForumCallingContext";
 
 function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
         <NotificationProvider>
-          <Navbar />
-          <Outlet />
-          <Footer />
-          <ToastContainer position="top-right" autoClose={3000} />
-          <GoToTopButton />
-          <CookieConsent />
-          {/* Hidden host for the Google Translate widget (driven by LanguageSwitcher). */}
-          <div id="chub-google-translate" aria-hidden="true" style={{ display: "none" }} />
+          <ForumCallingProvider>
+            <Navbar />
+            <Outlet />
+            <Footer />
+            <ToastContainer position="top-right" autoClose={3000} />
+            <GoToTopButton />
+            <CookieConsent />
+            {/* Hidden host for the Google Translate widget (driven by LanguageSwitcher). */}
+            <div id="chub-google-translate" aria-hidden="true" style={{ display: "none" }} />
+          </ForumCallingProvider>
         </NotificationProvider>
       </AuthProvider>
     </ErrorBoundary>

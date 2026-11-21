@@ -11,16 +11,17 @@ import useAuth from "../../hooks/useAuth";
 import { NotificationContext } from "../../providers/NotificationContext";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useTheme } from "../../context/ThemeContext";
-import { isSoundEnabled, toggleSoundEnabled, playNotificationSound } from "../../utils/sound";
+import { isSoundEnabled, toggleSoundEnabled, playNotificationSound, subscribeSoundEnabled } from "../../utils/sound";
+import { callNotificationTitle, callDurationText } from "../../utils/callNotificationText";
 
 export default function Navbar() {
   const { user, isUserLoading, userLogout } = useAuth();
   const {
     notifications,
     unreadCount,
-    refreshNotifications,
     markAsRead,
     markAllAsRead,
+    pushEnabled, pushBusy, pushError, enablePush, disablePush,
   } = useContext(NotificationContext);
   const { theme, toggleTheme } = useTheme();
   const { scrollY } = useScroll();
@@ -38,11 +39,7 @@ export default function Navbar() {
     if (next) playNotificationSound();
   };
 
-  useEffect(() => {
-    if (user?.role === "admin") {
-      refreshNotifications();
-    }
-  }, [user, refreshNotifications]);
+  useEffect(() => subscribeSoundEnabled(setSoundOn), []);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -249,6 +246,11 @@ export default function Navbar() {
             dropdownRef={dropdownRef}
             markAsRead={markAsRead}
             markAllAsRead={markAllAsRead}
+            pushEnabled={pushEnabled}
+            pushBusy={pushBusy}
+            pushError={pushError}
+            enablePush={enablePush}
+            disablePush={disablePush}
           />
         </div>
       </div>
@@ -256,7 +258,7 @@ export default function Navbar() {
   );
 }
 
-const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCount, setShowDropdown, showDropdown, dropdownRef, markAsRead, markAllAsRead }) => {
+const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCount, setShowDropdown, showDropdown, dropdownRef, markAsRead, markAllAsRead, pushEnabled, pushBusy, pushError, enablePush, disablePush }) => {
   if (isUserLoading)
     return <span className="loading loading-spinner loading-lg text-yellow-400"></span>;
 
@@ -269,10 +271,12 @@ const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCo
 
   return (
     <div className="flex items-center gap-3">
-      {user?.role === "admin" && (
+      {(
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setShowDropdown(!showDropdown)}
+            aria-label="Notifications"
+            aria-expanded={showDropdown}
             className="relative p-2 text-white hover:text-yellow-400 transition-colors"
           >
             <MdNotificationsActive className="text-2xl" />
@@ -284,7 +288,7 @@ const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCo
           </button>
 
           {showDropdown && (
-            <div className="absolute right-0 mt-2 w-80 bg-zinc-950 border border-zinc-800 rounded-box shadow-xl z-50 max-h-96 overflow-y-auto">
+            <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1rem))] bg-zinc-950 border border-zinc-800 rounded-box shadow-xl z-50 max-h-[min(34rem,75vh)] overflow-y-auto">
               <div className="p-3 border-b border-zinc-800 flex items-center justify-between gap-2">
                 <h3 className="text-white font-semibold">
                   Notifications
@@ -312,13 +316,13 @@ const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCo
                   const isUnread = !notif.read;
                   return (
                     <Link
-                      key={notif._id}
-                      to="/dashboard/notifications"
+                      key={`${notif.kind}-${notif._id}`}
+                      to={notif.kind === "call" ? "/dashboard/call-notifications" : "/dashboard/notifications"}
                       className={`flex items-start gap-2 p-3 border-b border-zinc-800/50 last:border-0 transition-colors ${
                         isUnread ? "bg-yellow-400/5 hover:bg-zinc-800" : "hover:bg-zinc-800"
                       }`}
                       onClick={() => {
-                        if (isUnread) markAsRead?.(notif._id);
+                        if (isUnread) markAsRead?.(notif._id, notif.kind);
                         setShowDropdown(false);
                       }}
                     >
@@ -334,29 +338,36 @@ const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCo
                             isUnread ? "font-semibold text-white" : "text-gray-300"
                           }`}
                         >
-                          {notif.type === "user_joined" && `🆕 New ${notif.meta?.role || "user"} joined`}
-                          {notif.type === "user_login" && `🔑 ${notif.meta?.role || "User"} login: ${notif.studentName}`}
-                          {notif.type === "user_logout" && `🚪 ${notif.meta?.role || "User"} logout: ${notif.studentName}`}
-                          {notif.type === "course_joined" && `📚 New enrollment: ${notif.courseTitle}`}
-                          {notif.type === "exam_completed" && `🎓 Exam completed: ${notif.courseTitle}`}
-                          {notif.type === "certificate_payment" && `💳 Certificate payment`}
-                          {notif.type === "site_visit" && notif.meta?.authenticated ? `👁️ ${notif.meta?.userName || notif.studentName} visited ${notif.meta?.page || "site"}` : `👁️ New site visit`}
+                          {notif.kind === "call" ? callNotificationTitle(notif) : <>
+                            {notif.type === "user_joined" && `🆕 New ${notif.meta?.role || "user"} joined`}
+                            {notif.type === "user_login" && `🔑 ${notif.meta?.role || "User"} login: ${notif.studentName}`}
+                            {notif.type === "user_logout" && `🚪 ${notif.meta?.role || "User"} logout: ${notif.studentName}`}
+                            {notif.type === "course_joined" && `📚 New enrollment: ${notif.courseTitle}`}
+                            {notif.type === "exam_completed" && `🎓 Exam completed: ${notif.courseTitle}`}
+                            {notif.type === "certificate_payment" && "💳 Certificate payment"}
+                            {notif.type === "site_visit" && (notif.meta?.authenticated ? `👁️ ${notif.meta?.userName || notif.studentName} visited ${notif.meta?.page || "site"}` : "👁️ New site visit")}
+                          </>}
                         </p>
+                        {notif.kind === "call" && callDurationText(notif) && <p className="text-xs text-amber-300 mt-1">{callDurationText(notif)}</p>}
                         <p className="text-xs text-gray-400 mt-1">
-                          {new Date(notif.createdAt).toLocaleString()}
+                          {new Date(notif.endedAt || notif.createdAt).toLocaleString()}
                         </p>
                       </div>
                     </Link>
                   );
                 })
               )}
-              <Link
-                to="/dashboard/notifications"
-                className="block p-3 text-center text-yellow-400 hover:bg-zinc-800 text-sm font-medium"
-                onClick={() => setShowDropdown(false)}
-              >
-                View all notifications
+              <Link to="/dashboard/call-notifications" className="block p-3 text-center text-yellow-400 hover:bg-zinc-800 text-sm font-medium" onClick={() => setShowDropdown(false)}>
+                View all call notifications
               </Link>
+              {user.role === "admin" && <Link to="/dashboard/notifications" className="block p-2 text-center text-gray-300 hover:bg-zinc-800 text-xs" onClick={() => setShowDropdown(false)}>View admin activity</Link>}
+              <div className="p-3 border-t border-zinc-800">
+                <button type="button" onClick={pushEnabled ? disablePush : enablePush} disabled={pushBusy} className="w-full rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/10 disabled:opacity-50">
+                  {pushBusy ? "Updating call alerts…" : pushEnabled ? "Turn off call alerts on this device" : "Enable closed-site call alerts"}
+                </button>
+                <p className="mt-2 text-[10px] leading-relaxed text-gray-400">Requires permission and background support. Closed-site alerts use your device’s notification sound; custom ringtones play while Academy is open. Open an alert to answer. On iPhone/iPad, add the site to your Home Screen first.</p>
+                {pushError && <p role="alert" className="mt-2 text-xs text-rose-300">{pushError}</p>}
+              </div>
             </div>
           )}
         </div>

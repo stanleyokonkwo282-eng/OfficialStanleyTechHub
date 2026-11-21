@@ -33,6 +33,7 @@ const AdminManagePayouts = lazyImport(() => import("../pages/admin/AdminManagePa
 const AdminDailySummary = lazyImport(() => import("../pages/admin/AdminDailySummary"));
 const ManageCourses = lazyImport(() => import("../pages/admin/ManageCourses"));
 const AdminNotifications = lazyImport(() => import("../pages/admin/AdminNotifications"));
+const CallNotifications = lazyImport(() => import("../pages/common/CallNotifications"));
 const ManageTeachers = lazyImport(() => import("../pages/admin/ManageTeachers"));
 const ManageUsers = lazyImport(() => import("../pages/admin/ManageUsers"));
 const ManageVisits = lazyImport(() => import("../pages/admin/ManageVisits"));
@@ -251,6 +252,7 @@ const router = createBrowserRouter([
               </RoleBasedRoute>
             ),
           },
+          { path: "call-notifications", element: <CallNotifications /> },
           {
             path: "broadcasts",
             element: (

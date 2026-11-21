@@ -14,6 +14,7 @@ import {
 } from "firebase/auth";
 import { createContext, useEffect, useState, useMemo, useCallback } from "react";
 import { auth, provider, hasFirebaseConfig } from "../../firebase.config";
+import { revokeCallPushForLogout } from "../utils/callPush";
 
 const AuthContext = createContext(null);
 
@@ -47,11 +48,24 @@ const AuthProvider = ({ children }) => {
 
     syncGoogleRedirect();
 
+    let alive = true;
+    let generation = 0;
+    let lastUid = null;
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      const requestGeneration = ++generation;
+      const nextUid = currentUser?.uid || null;
+      if (nextUid !== lastUid) {
+        // Never keep the previous account or its live call on screen while a
+        // new account's profile is loading.
+        setUser(null);
+        setIsUserLoading(!!currentUser);
+      }
+      lastUid = nextUid;
+      setFirebaseUser(currentUser || null);
       if (currentUser) {
-        setFirebaseUser(currentUser);
         try {
           const dbUser = await fetchMongoUser(currentUser.email);
+          if (!alive || generation !== requestGeneration || auth.currentUser?.uid !== nextUid) return;
           // Backend GET /users/:email returns { success, data: {...} }.
           // Old code spread the whole envelope ({ success, data }) onto the
           // user object, which wiped role/points/referralCode and forced the
@@ -88,17 +102,19 @@ const AuthProvider = ({ children }) => {
             }
           }
         } catch (error) {
-          console.error("Failed to fetch Mongo user:", error);
-          setUser(currentUser);
+          if (alive && generation === requestGeneration && auth.currentUser?.uid === nextUid) {
+            console.error("Failed to fetch Mongo user:", error);
+            setUser(currentUser);
+          }
         } finally {
-          setIsUserLoading(false);
+          if (alive && generation === requestGeneration && auth.currentUser?.uid === nextUid) setIsUserLoading(false);
         }
       } else {
         setUser(null);
         setIsUserLoading(false);
       }
     });
-    return () => unsubscribe();
+    return () => { alive = false; generation += 1; unsubscribe(); };
   }, []); // auth is stable and does not need to be a dependency
 
   const fetchMongoUser = async (email) => {
@@ -236,11 +252,14 @@ const AuthProvider = ({ children }) => {
   const reloadAuthUser = useCallback(async () => {
     if (!auth?.currentUser) return null;
     try {
+      const expectedUid = auth.currentUser.uid;
       await auth.currentUser.reload();
       const fresh = auth.currentUser;
+      if (!fresh || fresh.uid !== expectedUid) return null;
       setFirebaseUser({ ...fresh });
       try {
         const dbUser = await fetchMongoUser(fresh.email);
+        if (auth.currentUser?.uid !== expectedUid) return null;
         const profile = dbUser?.data || dbUser || {};
         const merged = {
           ...fresh,
@@ -253,6 +272,7 @@ const AuthProvider = ({ children }) => {
         setUser(merged);
         return merged;
       } catch {
+        if (auth.currentUser?.uid !== expectedUid) return null;
         setUser({ ...fresh });
         return { ...fresh };
       }
@@ -263,10 +283,17 @@ const AuthProvider = ({ children }) => {
   }, []);
 
   const userLogout = useCallback(async () => {
-    // Logout must be INSTANT: sign out first, redirect immediately, and fire
-    // the best-effort admin notification in the BACKGROUND (never awaited).
-    // Previously the notification POST was awaited BEFORE signOut, so a cold
-    // Render backend kept the Logout button "frozen" for up to 4 seconds.
+    // Stop media and signal the peer while this account can still authenticate.
+    window.dispatchEvent(new Event("academy:signing-out"));
+    // Revoke this browser's call-alert subscription before signing out, but
+    // never let a sleeping backend or device block logout for more than 800ms.
+    try {
+      await Promise.race([
+        revokeCallPushForLogout(auth?.currentUser).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 800)),
+      ]);
+    } catch { /* logout still proceeds */ }
+    // The admin event remains best-effort and must not delay logout.
     try {
       if (auth && hasFirebaseConfig) {
         await signOut(auth);
