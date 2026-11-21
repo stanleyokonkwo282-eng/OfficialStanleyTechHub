@@ -146,11 +146,13 @@ export default function StudentChatForum() {
   const axiosSecure = useAxiosSecure();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const myId = user?._id || user?.uid || user?.id;
+  const [serverUserId, setServerUserId] = useState(null);
+  const myId = serverUserId || user?._id || user?.uid || user?.id;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [searchResults, setSearchResults] = useState([]);
+  const [hasMoreMembers, setHasMoreMembers] = useState(false);
   const [isSearching, setIsSearching] = useState(true);
   const [activePeer, setActivePeer] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -359,12 +361,21 @@ export default function StudentChatForum() {
     let cancelled = false;
     setIsSearching(true);
     const fetchUsers = async () => {
+      const revision = messageRevisionRef.current;
       try {
-        const res = await axiosSecure.get(`/forum/search?query=${encodeURIComponent(searchQuery)}`);
+        const params = new URLSearchParams({ query: searchQuery, role: roleFilter });
+        const res = await axiosSecure.get(`/forum/search?${params}`);
         if (cancelled) return;
         const data = Array.isArray(res.data?.data) ? res.data.data : [];
         const filtered = roleFilter === "all" ? data : data.filter((p) => String(p.role || "student").toLowerCase() === roleFilter);
         setSearchResults(filtered);
+        setHasMoreMembers(res.data?.hasMore === true);
+        if (res.data?.currentUser?._id) setServerUserId(res.data.currentUser._id);
+        if (!sendingRef.current && revision === messageRevisionRef.current) {
+          const serverPoints = res.data?.points ?? res.data?.currentUser?.points;
+          if (serverPoints !== undefined && serverPoints !== null) setPoints(serverPoints);
+          if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
+        }
       } catch (err) {
         if (!cancelled) setErrorMessage(err.response?.data?.error || "Failed to search members.");
       } finally {
@@ -395,6 +406,7 @@ export default function StudentChatForum() {
         }
         prevMsgCountRef.current = fetched.length;
         setMessages((prev) => prev.length === fetched.length && prev.every((m, i) => sameMessage(m, fetched[i])) ? prev : fetched);
+        if (res.data?.currentUserId) setServerUserId(res.data.currentUserId);
         if (res.data?.points !== undefined) setPoints(res.data.points);
         if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
       } catch (err) {
@@ -475,6 +487,15 @@ export default function StudentChatForum() {
     if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
   };
 
+  const showSendError = (err, fallback) => {
+    const details = err.response?.data;
+    if (details?.code === "INSUFFICIENT_CHAT_POINTS") {
+      if (details.points !== undefined) setPoints(details.points);
+      setShowTopUpModal(true);
+    }
+    setErrorMessage(details?.error || details?.message || fallback);
+  };
+
   const sendText = async () => {
     if (!inputMsg.trim() || !activePeer || recordingPendingRef.current || recordingRef.current || sendingRef.current) return;
     if (!unlimitedChat && balance !== null && balance < TEXT_COST) {
@@ -491,7 +512,7 @@ export default function StudentChatForum() {
         setInputMsg((current) => current === draft ? "" : current);
       }
     } catch (err) {
-      if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || (err.response ? "Message was not sent." : "Could not confirm the message. Check this conversation before retrying."));
+      if (mountedRef.current) showSendError(err, err.response ? "Message was not sent." : "Could not confirm the message. Check this conversation before retrying.");
     } finally {
       finishSend();
     }
@@ -591,7 +612,7 @@ export default function StudentChatForum() {
             await postMessage(session.peerId, await readBlobAsDataUrl(blob), "audio");
           }
         } catch (err) {
-          if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || (err.message?.includes("audio") || err.message?.includes("voice note") ? err.message : "Could not confirm the voice note. Check this conversation before retrying."));
+          if (mountedRef.current) showSendError(err, err.message?.includes("audio") || err.message?.includes("voice note") ? err.message : "Could not confirm the voice note. Check this conversation before retrying.");
         } finally {
           if (session.locked) { session.locked = false; finishSend(); }
         }
@@ -946,6 +967,7 @@ export default function StudentChatForum() {
                 <p className="text-[10px] text-zinc-500 mt-1">Try a different name or role filter.</p>
               </div>
             )}
+            {!isSearching && hasMoreMembers && <p className="p-3 text-center text-[10px] text-zinc-500">Showing the first 50 members. Search to find others.</p>}
           </div>
           {!preferencesAllowed && (muted || Object.keys(pins).length > 0) && (
             <p className="px-4 pb-3 text-[10px] text-zinc-500">Pins and mute last for this session. <button type="button" onClick={openCookieSettings} className="text-amber-400 underline">Cookie settings</button></p>
@@ -1111,6 +1133,7 @@ export default function StudentChatForum() {
                       <textarea
                         ref={composerRef}
                         rows={1}
+                        maxLength={10000}
                         placeholder={unlimitedChat ? "Message — free, unlimited…" : `Message · ${TEXT_COST} Pt…`}
                         value={inputMsg}
                         onChange={(e) => setInputMsg(e.target.value)}
