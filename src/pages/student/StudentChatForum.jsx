@@ -3,79 +3,743 @@ import { Link, useSearchParams } from "react-router";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import useAuth from "../../hooks/useAuth";
 import { playMessageSound, showBrowserNotification } from "../../utils/sound";
+import { canUse, onConsentChange, openCookieSettings } from "../../utils/cookieConsent";
+
+/* Academy Messenger — premium member-to-member chat
+ * Design: Academy dark + gold, elevated to flagship quality.
+ * Honesty rules baked in:
+ *  - Camera is a FREE local framing check. No points are deducted for it
+ *    (the old build charged 20 pts for a one-way preview — that charge is gone).
+ *  - No fake presence/"online", no fake read receipts, no fake typing dots.
+ *  - Two-way "Academy Live" calling is NOT shipped in this build and is not faked.
+ */
+
+const TEXT_COST = 1;
+const AUDIO_COST = 5;
+const RECORD_CAP_SECONDS = 120;
+
+const QUICK_OPENERS = [
+  "Hello! Ready for tomorrow's class?",
+  "Can we go over question 3 together?",
+  "Proofreading my assignment intro — got 5 minutes?",
+];
+
+const TOP_UP_TIERS = [
+  {
+    id: "starter",
+    name: "Starter Pack",
+    points: 200,
+    price: "₦1,000",
+    perPoint: "₦5.00 / point",
+    perk: "Up to 200 texts or 40 voice notes",
+    accent: "from-zinc-700 to-zinc-800",
+    ring: "border-white/10",
+    tag: null,
+  },
+  {
+    id: "pro",
+    name: "Pro Community Pack",
+    points: 600,
+    price: "₦2,500",
+    perPoint: "₦4.17 / point",
+    perk: "≈600 texts or 120 voice notes · best value for daily chatters",
+    accent: "from-amber-500 to-amber-600",
+    ring: "border-amber-500/50",
+    tag: "BETTER VALUE",
+  },
+  {
+    id: "elite",
+    name: "Elite Networker Pack",
+    points: 1500,
+    price: "₦5,000",
+    perPoint: "₦3.33 / point",
+    perk: "≈1,500 texts or 300 voice notes · mentors & power users",
+    accent: "from-purple-600 to-purple-800",
+    ring: "border-purple-500/40",
+    tag: "BEST RATE",
+  },
+];
+
+const fmtTime = (iso) => {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+
+const fmtDay = (iso) => {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "";
+  const today = new Date();
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(today) - startOf(d)) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+};
+
+const fmtDuration = (totalSeconds) => {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, "0")}`;
+};
+
+const senderIdOf = (m) => {
+  const s = m?.sender;
+  if (s && typeof s === "object") return s._id || s.id || s.uid;
+  return s;
+};
+
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+
+const sameMessage = (a, b) =>
+  !!b && a._id === b._id && a.content === b.content && a.messageType === b.messageType &&
+  a.createdAt === b.createdAt && sameId(senderIdOf(a), senderIdOf(b));
+
+const readBlobAsDataUrl = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read the voice note."));
+  reader.onerror = () => reject(new Error("Could not read the voice note."));
+  reader.onabort = () => reject(new Error("Could not read the voice note."));
+  reader.readAsDataURL(blob);
+});
+
+const clearChatPreferenceStorage = () => {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith("cha_chat_mute_v1_") || key?.startsWith("cha_chat_pins_v1_")) keys.push(key);
+    }
+    keys.forEach((key) => localStorage.removeItem(key));
+  } catch { /* storage unavailable */ }
+};
+
+const CoinIcon = ({ className = "w-6 h-6" }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="10" fill="url(#cha-coin)" stroke="#b45309" strokeWidth="1.2" />
+    <circle cx="12" cy="12" r="6.6" stroke="#78350f" strokeWidth="1.1" strokeDasharray="2 2" opacity="0.85" />
+    <path d="M9.6 17V7h3.5a3.2 3.2 0 0 1 0 6.4H9.6" stroke="#451a03" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <defs>
+      <linearGradient id="cha-coin" x1="4" y1="4" x2="20" y2="20">
+        <stop stopColor="#fde68a" />
+        <stop offset="0.5" stopColor="#fbbf24" />
+        <stop offset="1" stopColor="#d97706" />
+      </linearGradient>
+    </defs>
+  </svg>
+);
+
+const WaveformIcon = ({ bars = 4, tone = "text-amber-500" }) => (
+  <span className={`flex items-end gap-[2px] h-3.5 ${tone}`} aria-hidden="true">
+    {[0, 1, 2, 3].slice(0, bars).map((i) => (
+      <span
+        key={i}
+        className="w-[3px] rounded-full bg-current inline-block animate-pulse"
+        style={{ height: `${[10, 16, 8, 14][i]}px`, animationDelay: `${i * 120}ms` }}
+      />
+    ))}
+  </span>
+);
 
 export default function StudentChatForum() {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const myId = user?._id || user?.uid || user?.id;
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
   const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(true);
   const [activePeer, setActivePeer] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const [inputMsg, setInputMsg] = useState("");
-  const [points, setPoints] = useState(user?.points ?? 200);
-  const [unlimitedChat, setUnlimitedChat] = useState(user?.role === "admin");
+  const [points, setPoints] = useState(user?.points ?? null);
+  const [unlimitedChat, setUnlimitedChat] = useState(user?.unlimitedChat === true || user?.role === "admin");
   const [copied, setCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [topupLoading, setTopupLoading] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [isPreparingRecording, setIsPreparingRecording] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
-  const [isVideoActive, setIsVideoActive] = useState(false);
-  const mediaRecorderRef = useRef(null);
-  const audioChunksRef = useRef([]);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [isCameraCheck, setIsCameraCheck] = useState(false);
+  const [isCameraLoading, setIsCameraLoading] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [pins, setPins] = useState({});
+  const [preferencesAllowed, setPreferencesAllowed] = useState(() => canUse("preferences"));
+  const [showMobileInbox, setShowMobileInbox] = useState(true);
+  const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
+
+  const mountedRef = useRef(false);
+  const activePeerIdRef = useRef(null);
+  const recordingRef = useRef(null);
+  const recordingRequestRef = useRef(0);
+  const recordingPendingRef = useRef(false);
+  const cameraRequestRef = useRef(0);
+  const cameraPendingRef = useRef(false);
+  const topupBusyRef = useRef(false);
+  const mutedRef = useRef(false);
+  const pinsRef = useRef({});
+  const sendingRef = useRef(false);
+  const messageRevisionRef = useRef(0);
+  const verifiedReferenceRef = useRef(null);
   const localVideoRef = useRef(null);
   const mediaStreamRef = useRef(null);
-  const callStartTimeRef = useRef(null);
-  const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
+  const composerRef = useRef(null);
+  const topupDialogRef = useRef(null);
+  const closeTopupRef = useRef(null);
+  const recordTimerRef = useRef(null);
   const isAtBottomRef = useRef(true);
   const lastReadCountRef = useRef(0);
-  const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
-  // Sound tracking: chime only for genuinely NEW messages from the OTHER
-  // party (never on first load, never for your own messages).
-  const prevMsgCountRef = useRef(0);
+  const prevMsgCountRef = useRef(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  // An unknown balance is not the same as a free 200 points. The server remains
+  // authoritative; clamp negative display values without inventing a balance.
+  const knownBalance = points !== null && points !== undefined && points !== "" && Number.isFinite(Number(points));
+  const balance = knownBalance ? Math.max(0, Number(points)) : null;
+  const hasNegativeBalance = knownBalance && Number(points) < 0 && !unlimitedChat;
+  const balanceLabel = balance === null ? "—" : balance;
+
+  /* Always release local devices, and discard an unfinished recording on exit. */
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      recordingRequestRef.current += 1;
+      cameraRequestRef.current += 1;
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      const session = recordingRef.current;
+      if (session) {
+        session.send = false;
+        try { if (session.recorder.state !== "inactive") session.recorder.stop(); } catch { /* already stopped */ }
+        session.stream.getTracks().forEach((track) => track.stop());
+        recordingRef.current = null;
+      }
+      if (mediaStreamRef.current) mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    };
+  }, []);
+
+  /* Pins and the chat mute are optional preferences, scoped to the signed-in member. */
+  useEffect(() => {
+    const muteKey = myId ? `cha_chat_mute_v1_${encodeURIComponent(String(myId))}` : null;
+    const pinsKey = myId ? `cha_chat_pins_v1_${encodeURIComponent(String(myId))}` : null;
+    const allowed = canUse("preferences");
+    setPreferencesAllowed(allowed);
+    if (!allowed) clearChatPreferenceStorage();
+    let savedMute = false;
+    let savedPins = {};
+    if (allowed && muteKey && pinsKey) {
+      try {
+        savedMute = localStorage.getItem(muteKey) === "1";
+        const parsed = JSON.parse(localStorage.getItem(pinsKey) || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) savedPins = parsed;
+      } catch { /* unavailable or invalid storage: use session defaults */ }
+    }
+    mutedRef.current = savedMute;
+    pinsRef.current = savedPins;
+    setMuted(savedMute);
+    setPins(savedPins);
+
+    return onConsentChange((consent) => {
+      const nextAllowed = consent?.preferences === true;
+      setPreferencesAllowed(nextAllowed);
+      if (!nextAllowed) {
+        clearChatPreferenceStorage();
+        return;
+      }
+      if (!muteKey || !pinsKey) return;
+      try {
+        localStorage.setItem(muteKey, mutedRef.current ? "1" : "0");
+        localStorage.setItem(pinsKey, JSON.stringify(pinsRef.current));
+      } catch { /* preferences remain available for this session */ }
+    });
+  }, [myId]);
+
+  useEffect(() => {
+    if (!showTopUpModal) return undefined;
+    const previousFocus = document.activeElement;
+    closeTopupRef.current?.focus();
+    const handleDialogKeys = (event) => {
+      if (event.key === "Escape") { setShowTopUpModal(false); return; }
+      if (event.key !== "Tab" || !topupDialogRef.current) return;
+      const controls = [...topupDialogRef.current.querySelectorAll("button:not(:disabled), a[href], input:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+      if (!controls.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", handleDialogKeys);
+    return () => {
+      window.removeEventListener("keydown", handleDialogKeys);
+      if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+    };
+  }, [showTopUpModal]);
+
+  useEffect(() => {
+    if (isCameraCheck && localVideoRef.current && mediaStreamRef.current) {
+      localVideoRef.current.srcObject = mediaStreamRef.current;
+    }
+  }, [isCameraCheck]);
+
+  /* Leave errors visible until dismissed; success notices fade after 6s. */
+  useEffect(() => {
+    if (!successMessage) return undefined;
+    const t = setTimeout(() => setSuccessMessage(""), 6000);
+    return () => clearTimeout(t);
+  }, [successMessage]);
+
+  const scrollToBottom = (behavior = "smooth") => {
+    const container = messagesContainerRef.current;
+    if (container) container.scrollTo({ top: container.scrollHeight, behavior });
   };
 
-  // 🔧 FIX: Only auto-scroll when the user is already near the bottom.
-  // If they've scrolled up to read old messages, show a "jump to bottom"
-  // button instead of yanking the view back down on every new message.
   useEffect(() => {
     if (isAtBottomRef.current) {
-      scrollToBottom();
+      scrollToBottom("auto");
       lastReadCountRef.current = messages.length;
     } else if (messages.length > lastReadCountRef.current) {
       setJumpToBottomVisible(true);
     }
   }, [messages]);
 
+  /* Grow composer textarea with content */
   useEffect(() => {
-    const verifyTopup = async () => {
-      if (searchParams.get("topup") !== "success") return;
-      const reference = searchParams.get("reference");
-      if (!reference) return;
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(140, Math.max(44, el.scrollHeight))}px`;
+  }, [inputMsg, activePeer, isRecording, showMobileInbox]);
 
+  /* Verify a Paystack return once per reference, including in React StrictMode. */
+  useEffect(() => {
+    if (searchParams.get("topup") !== "success") return;
+    const reference = searchParams.get("reference") || searchParams.get("trxref");
+    if (!reference) {
+      setErrorMessage("Payment reference is missing. If you were charged, contact support before paying again.");
+      return;
+    }
+    if (verifiedReferenceRef.current === reference) return;
+    verifiedReferenceRef.current = reference;
+    const verifyTopup = async () => {
       setTopupLoading(true);
       try {
-        const res = await axiosSecure.get(`/forum/topup/verify/${reference}`);
-        setPoints(res.data.newBalance);
-        setSuccessMessage(res.data.message || "Chat points added successfully.");
+        const res = await axiosSecure.get(`/forum/topup/verify/${encodeURIComponent(reference)}`);
+        if (res.data?.success === false) throw new Error(res.data?.message || "Could not verify payment.");
+        if (!mountedRef.current) return;
+        messageRevisionRef.current += 1;
+        if (res.data?.newBalance !== undefined) setPoints(res.data.newBalance);
+        setSuccessMessage(res.data?.message || "Chat points added successfully.");
+        setSearchParams((previous) => {
+          const next = new URLSearchParams(previous);
+          next.delete("topup");
+          next.delete("reference");
+          next.delete("trxref");
+          return next;
+        }, { replace: true });
       } catch (err) {
-        setErrorMessage(err.response?.data?.error || err.response?.data?.message || "Could not verify payment.");
+        if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || "Payment could not be verified. If you were charged, contact support before paying again.");
       } finally {
-        setTopupLoading(false);
+        if (mountedRef.current) setTopupLoading(false);
       }
     };
     verifyTopup();
-  }, [searchParams, axiosSecure]);
+  }, [searchParams, setSearchParams, axiosSecure]);
+
+  /* Ignore stale search responses when the user types or changes filters quickly. */
+  useEffect(() => {
+    let cancelled = false;
+    setIsSearching(true);
+    const fetchUsers = async () => {
+      try {
+        const res = await axiosSecure.get(`/forum/search?query=${encodeURIComponent(searchQuery)}`);
+        if (cancelled) return;
+        const data = Array.isArray(res.data?.data) ? res.data.data : [];
+        const filtered = roleFilter === "all" ? data : data.filter((p) => String(p.role || "student").toLowerCase() === roleFilter);
+        setSearchResults(filtered);
+      } catch (err) {
+        if (!cancelled) setErrorMessage(err.response?.data?.error || "Failed to search members.");
+      } finally {
+        if (!cancelled) setIsSearching(false);
+      }
+    };
+    const timer = setTimeout(fetchUsers, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [searchQuery, roleFilter, axiosSecure]);
+
+  /* Conversation loader + 5s polling. Never apply a response made before a send. */
+  useEffect(() => {
+    if (!activePeer) return undefined;
+    let cancelled = false;
+    let loading = false;
+    const loadConversation = async () => {
+      if (loading || sendingRef.current) return;
+      loading = true;
+      const revision = messageRevisionRef.current;
+      try {
+        const res = await axiosSecure.get(`/forum/history/${encodeURIComponent(activePeer._id)}`);
+        if (cancelled || sendingRef.current || revision !== messageRevisionRef.current) return;
+        const fetched = Array.isArray(res.data?.data) ? res.data.data : [];
+        const lastSenderId = senderIdOf(fetched[fetched.length - 1]);
+        if (prevMsgCountRef.current !== null && fetched.length > prevMsgCountRef.current && lastSenderId && !sameId(lastSenderId, myId)) {
+          if (!muted) playMessageSound();
+          showBrowserNotification("New message", `${activePeer?.name || "Someone"} sent you a message`);
+        }
+        prevMsgCountRef.current = fetched.length;
+        setMessages((prev) => prev.length === fetched.length && prev.every((m, i) => sameMessage(m, fetched[i])) ? prev : fetched);
+        if (res.data?.points !== undefined) setPoints(res.data.points);
+        if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
+      } catch (err) {
+        if (!cancelled && revision === messageRevisionRef.current) setErrorMessage(err.response?.data?.error || "Failed to load messages.");
+      } finally {
+        loading = false;
+        if (!cancelled) setHistoryLoading(false);
+      }
+    };
+    loadConversation();
+    const interval = setInterval(loadConversation, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [activePeer, axiosSecure, myId, muted, historyRefresh]);
+
+  const toggleMute = () => {
+    const next = !mutedRef.current;
+    mutedRef.current = next;
+    setMuted(next);
+    if (myId && canUse("preferences")) {
+      try { localStorage.setItem(`cha_chat_mute_v1_${encodeURIComponent(String(myId))}`, next ? "1" : "0"); } catch { /* session only */ }
+    }
+  };
+
+  const togglePin = (peerId) => {
+    const next = { ...pinsRef.current, [peerId]: !pinsRef.current[peerId] };
+    if (!next[peerId]) delete next[peerId];
+    pinsRef.current = next;
+    setPins(next);
+    if (myId && canUse("preferences")) {
+      try { localStorage.setItem(`cha_chat_pins_v1_${encodeURIComponent(String(myId))}`, JSON.stringify(next)); } catch { /* session only */ }
+    }
+  };
+
+  const sortedResults = [...searchResults].sort((a, b) => {
+    const pa = pins[a._id] ? 1 : 0;
+    const pb = pins[b._id] ? 1 : 0;
+    return pb - pa;
+  });
+
+  // A synchronous lock prevents double-clicks/Enter from sending and charging twice.
+  const beginSend = () => {
+    if (sendingRef.current) return false;
+    sendingRef.current = true;
+    messageRevisionRef.current += 1;
+    setIsSending(true);
+    return true;
+  };
+
+  const finishSend = () => {
+    messageRevisionRef.current += 1;
+    sendingRef.current = false;
+    if (mountedRef.current) {
+      setIsSending(false);
+      // Refresh immediately, including if the member switched conversations.
+      setHistoryRefresh((value) => value + 1);
+    }
+  };
+
+  const postMessage = async (peerId, content, messageType) => {
+    const res = await axiosSecure.post("/forum/message", { receiverId: peerId, content, messageType });
+    if (res.data?.success === false) throw new Error(res.data?.message || "Message was not sent.");
+    if (!mountedRef.current) return;
+    const saved = res.data?.message && typeof res.data.message === "object" ? res.data.message : {};
+    const sent = {
+      ...saved,
+      sender: saved.sender ?? myId,
+      content: saved.content ?? content,
+      messageType: saved.messageType ?? messageType,
+      createdAt: saved.createdAt ?? new Date().toISOString(),
+    };
+    if (sameId(activePeerIdRef.current, peerId)) {
+      setMessages((prev) => sent._id && prev.some((m) => sameId(m._id, sent._id)) ? prev : [...prev, sent]);
+    }
+    if (res.data?.remainingPoints !== undefined) setPoints(res.data.remainingPoints);
+    if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
+  };
+
+  const sendText = async () => {
+    if (!inputMsg.trim() || !activePeer || recordingPendingRef.current || recordingRef.current || sendingRef.current) return;
+    if (!unlimitedChat && balance !== null && balance < TEXT_COST) {
+      setShowTopUpModal(true);
+      return;
+    }
+    if (!beginSend()) return;
+    const peerId = activePeer._id;
+    const draft = inputMsg;
+    try {
+      setErrorMessage("");
+      await postMessage(peerId, draft.trim(), "text");
+      if (mountedRef.current && sameId(activePeerIdRef.current, peerId)) {
+        setInputMsg((current) => current === draft ? "" : current);
+      }
+    } catch (err) {
+      if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || (err.response ? "Message was not sent." : "Could not confirm the message. Check this conversation before retrying."));
+    } finally {
+      finishSend();
+    }
+  };
+
+  const handleSendMessage = (e) => {
+    e.preventDefault();
+    sendText();
+  };
+
+  const handleComposerKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      sendText();
+    }
+  };
+
+  const cancelRecording = () => {
+    recordingRequestRef.current += 1;
+    recordingPendingRef.current = false;
+    setIsPreparingRecording(false);
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    const session = recordingRef.current;
+    recordingRef.current = null;
+    if (session) {
+      session.send = false;
+      try { if (session.recorder.state !== "inactive") session.recorder.stop(); } catch { /* already stopped */ }
+      session.stream.getTracks().forEach((track) => track.stop());
+    }
+    setIsRecording(false);
+    setRecordSeconds(0);
+  };
+
+  const stopRecordAndMaybeSend = () => {
+    const session = recordingRef.current;
+    if (!session || session.recorder.state === "inactive" || !beginSend()) return;
+    session.send = true;
+    session.locked = true;
+    recordingRef.current = null;
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    setIsRecording(false);
+    setRecordSeconds(0);
+    try {
+      session.recorder.stop();
+    } catch {
+      session.send = false;
+      session.stream.getTracks().forEach((track) => track.stop());
+      session.locked = false;
+      finishSend();
+      setErrorMessage("Could not finish the voice note. Please try again.");
+    }
+  };
+
+  const startRecordingAudio = async () => {
+    if (!activePeer || recordingRef.current || recordingPendingRef.current || sendingRef.current) return;
+    if (!unlimitedChat && balance !== null && balance < AUDIO_COST) {
+      setShowTopUpModal(true);
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setErrorMessage("Voice recording is not available in this browser.");
+      return;
+    }
+    const peerId = activePeer._id;
+    const requestId = ++recordingRequestRef.current;
+    recordingPendingRef.current = true;
+    setIsPreparingRecording(true);
+    setErrorMessage("");
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current || requestId !== recordingRequestRef.current || !sameId(activePeerIdRef.current, peerId)) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+      const session = { recorder, stream, peerId, chunks: [], send: false, locked: false };
+      recordingRef.current = session;
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) session.chunks.push(event.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (recordingRef.current === session) {
+          recordingRef.current = null;
+          if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+          if (mountedRef.current) { setIsRecording(false); setRecordSeconds(0); }
+        }
+        try {
+          if (session.send) {
+            if (!session.chunks.length) throw new Error("No audio was captured. Please try again.");
+            // Preserve the existing audio/webm data-URL shape where WebM is used;
+            // other browsers may record a different, natively supported format.
+            const mimeType = (recorder.mimeType || session.chunks[0].type || "audio/webm").split(";")[0];
+            const blob = new Blob(session.chunks, { type: mimeType });
+            await postMessage(session.peerId, await readBlobAsDataUrl(blob), "audio");
+          }
+        } catch (err) {
+          if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || (err.message?.includes("audio") || err.message?.includes("voice note") ? err.message : "Could not confirm the voice note. Check this conversation before retrying."));
+        } finally {
+          if (session.locked) { session.locked = false; finishSend(); }
+        }
+      };
+      recorder.onerror = () => {
+        session.send = false;
+        if (recordingRef.current === session) {
+          recordingRef.current = null;
+          if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+          if (mountedRef.current) { setIsRecording(false); setRecordSeconds(0); }
+        }
+        if (mountedRef.current) setErrorMessage("Recording failed. Please check your microphone and try again.");
+        try { if (recorder.state !== "inactive") recorder.stop(); } catch { /* already stopped */ }
+        stream.getTracks().forEach((track) => track.stop());
+        if (session.locked) { session.locked = false; finishSend(); }
+      };
+      recorder.start();
+      setIsRecording(true);
+      setRecordSeconds(0);
+      const startedAt = Date.now();
+      recordTimerRef.current = setInterval(() => {
+        if (recordingRef.current !== session) return;
+        const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+        if (elapsed >= RECORD_CAP_SECONDS) stopRecordAndMaybeSend();
+        else setRecordSeconds(elapsed);
+      }, 1000);
+    } catch (err) {
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      if (recordingRef.current?.stream === stream) recordingRef.current = null;
+      if (mountedRef.current && requestId === recordingRequestRef.current) {
+        setErrorMessage(err.name === "NotAllowedError" ? "Microphone permission was denied. Allow access in your browser to record." : "Microphone unavailable. Please check your device and browser permissions.");
+      }
+    } finally {
+      if (requestId === recordingRequestRef.current) {
+        recordingPendingRef.current = false;
+        if (mountedRef.current) setIsPreparingRecording(false);
+      }
+    }
+  };
+
+  const stopCameraCheck = () => {
+    cameraRequestRef.current += 1;
+    cameraPendingRef.current = false;
+    if (mediaStreamRef.current) mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    setIsCameraCheck(false);
+    setIsCameraLoading(false);
+  };
+
+  /* Camera = free local framing check. Nothing leaves the device; no points deducted. */
+  const toggleCameraCheck = async () => {
+    if (isCameraCheck) { stopCameraCheck(); return; }
+    if (cameraPendingRef.current || !activePeer) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setErrorMessage("Camera preview is not available in this browser.");
+      return;
+    }
+    const peerId = activePeer._id;
+    const requestId = ++cameraRequestRef.current;
+    cameraPendingRef.current = true;
+    setIsCameraLoading(true);
+    setErrorMessage("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      if (!mountedRef.current || requestId !== cameraRequestRef.current || !sameId(activePeerIdRef.current, peerId)) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      setIsCameraCheck(true);
+    } catch (err) {
+      if (mountedRef.current && requestId === cameraRequestRef.current) {
+        setErrorMessage(err.name === "NotAllowedError" ? "Camera permission was denied. Allow access in your browser to preview." : "Camera unavailable. Please check your device and browser permissions.");
+      }
+    } finally {
+      if (requestId === cameraRequestRef.current) {
+        cameraPendingRef.current = false;
+        if (mountedRef.current) setIsCameraLoading(false);
+      }
+    }
+  };
+
+  const openPeer = (peer) => {
+    setShowMobileInbox(false);
+    if (sameId(activePeerIdRef.current, peer._id)) return;
+    cancelRecording();
+    stopCameraCheck();
+    activePeerIdRef.current = peer._id;
+    messageRevisionRef.current += 1;
+    prevMsgCountRef.current = null;
+    isAtBottomRef.current = true;
+    lastReadCountRef.current = 0;
+    setJumpToBottomVisible(false);
+    setMessages([]);
+    setHistoryLoading(true);
+    setInputMsg("");
+    setActivePeer(peer);
+  };
+
+  const showInbox = () => {
+    cancelRecording();
+    stopCameraCheck();
+    setShowMobileInbox(true);
+  };
+
+  const handleTopup = async (tier) => {
+    if (topupBusyRef.current || topupLoading) return;
+    topupBusyRef.current = true;
+    setTopupLoading(true);
+    setErrorMessage("");
+    let redirecting = false;
+    try {
+      const res = await axiosSecure.post("/forum/topup-initialize", { packageTier: tier });
+      if (!mountedRef.current) return;
+      if (res.data?.success === false) throw new Error(res.data?.message || "Could not initialize top-up.");
+      const authorizationUrl = res.data?.authorization_url || res.data?.authorizationUrl;
+      if (authorizationUrl) {
+        const destination = new URL(authorizationUrl);
+        if (destination.protocol !== "https:") throw new Error("Invalid payment checkout URL.");
+        window.location.assign(destination.href);
+        redirecting = true;
+      } else if (res.data?.newBalance !== undefined) {
+        // Some authorized accounts are credited immediately without a redirect.
+        messageRevisionRef.current += 1;
+        setPoints(res.data.newBalance);
+        setShowTopUpModal(false);
+        setSuccessMessage(res.data?.message || "Chat points added successfully.");
+      } else {
+        throw new Error("No payment checkout or confirmed balance received.");
+      }
+    } catch (err) {
+      setErrorMessage(err.response?.data?.error || err.response?.data?.message || err.message || "Could not initialize Paystack payment.");
+    } finally {
+      if (!redirecting) {
+        topupBusyRef.current = false;
+        if (mountedRef.current) setTopupLoading(false);
+      }
+    }
+  };
 
   const copyReferral = async () => {
-    const referralCode = user?.referralCode || (user?.name || "CHA").slice(0, 3).toUpperCase() + "100";
-    const referralLink = `${window.location.origin}/signup?ref=${encodeURIComponent(referralCode)}`;
+    if (!user?.referralCode) {
+      setErrorMessage("Your referral code is not available yet.");
+      return;
+    }
+    const referralLink = `${window.location.origin}/signup?ref=${encodeURIComponent(user.referralCode)}`;
     try {
       await navigator.clipboard.writeText(referralLink);
       setCopied(true);
@@ -85,420 +749,463 @@ export default function StudentChatForum() {
     }
   };
 
-  useEffect(() => {
-    const fetchUsers = async () => {
-      try {
-        const res = await axiosSecure.get(`/forum/search?query=${encodeURIComponent(searchQuery)}`);
-        setSearchResults(res.data?.data || []);
-      } catch (err) {
-        setErrorMessage(err.response?.data?.error || "Failed to search users.");
-      }
-    };
-    const timer = setTimeout(fetchUsers, 300);
-    return () => clearTimeout(timer);
-  }, [searchQuery, axiosSecure]);
-
-  useEffect(() => {
-    if (!activePeer) return;
-    let isCancelled = false;
-    const loadConversation = async () => {
-      try {
-        setErrorMessage("");
-        const res = await axiosSecure.get(`/forum/history/${activePeer._id}`);
-        if (isCancelled) return;
-        const fetched = res.data?.data || [];
-        // 🔔 Sound: notify when the OTHER party sent a new message (skip the
-        // first load of the conversation so opening a chat never chimes).
-        const lastMsg = fetched[fetched.length - 1];
-        const lastSenderId =
-          typeof lastMsg?.sender === "object" ? lastMsg?.sender?._id : lastMsg?.sender;
-        const myId = user?._id || user?.uid || user?.id;
-        if (
-          prevMsgCountRef.current > 0 &&
-          fetched.length > prevMsgCountRef.current &&
-          lastSenderId &&
-          lastSenderId !== myId
-        ) {
-          playMessageSound();
-          showBrowserNotification(
-            "New message",
-            `${activePeer?.name || "Someone"} sent you a message`
-          );
-        }
-        prevMsgCountRef.current = fetched.length;
-        // Only update state when there are genuinely newer messages,
-        // to avoid triggering the scroll effect on every poll tick.
-        setMessages((prev) => {
-          if (prev.length === fetched.length) {
-            const same = prev.every((m, i) => m._id === fetched[i]?._id);
-            if (same) return prev;
-          }
-          return fetched;
-        });
-        if (res.data?.points !== undefined) setPoints(res.data.points);
-        if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
-      } catch (err) {
-        if (!isCancelled) setErrorMessage(err.response?.data?.error || "Failed to load messages.");
-      }
-    };
-    loadConversation();
-    // 🔧 FIX: Poll for new messages every 5 seconds so that both
-    //           conversation participants see incoming messages in
-    //           near-real-time without switching peers or reloading.
-    const interval = setInterval(loadConversation, 5000);
-    return () => {
-      isCancelled = true;
-      clearInterval(interval);
-    };
-  }, [activePeer, axiosSecure, user?._id, user?.uid, user?.id]);
-
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!inputMsg.trim() || !activePeer) return;
-    if (!unlimitedChat && points < 1) {
-      setShowTopUpModal(true);
-      return;
-    }
-    try {
-      setErrorMessage("");
-      const res = await axiosSecure.post("/forum/message", {
-        receiverId: activePeer._id,
-        content: inputMsg,
-        messageType: "text",
-      });
-      setMessages((prev) => [...prev, {
-        sender: res.data.message.sender._id,
-        content: inputMsg,
-        messageType: "text",
-        createdAt: new Date(),
-      }]);
-      if (res.data?.remainingPoints !== undefined) setPoints(res.data.remainingPoints);
-      if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
-      setInputMsg("");
-    } catch (err) {
-      setErrorMessage(err.response?.data?.error || "Failed to send message.");
-    }
+  const roleTone = (role) => {
+    const r = String(role || "student").toLowerCase();
+    if (r === "admin") return "text-rose-300 border-rose-500/30 bg-rose-500/10";
+    if (r === "teacher") return "text-cyan-300 border-cyan-500/30 bg-cyan-500/10";
+    return "text-zinc-300 border-white/10 bg-white/5";
   };
 
-  const startRecordingAudio = async () => {
-    try {
-      setErrorMessage("");
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorderRef.current = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      mediaRecorderRef.current.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-      mediaRecorderRef.current.onstop = async () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        const reader = new FileReader();
-        reader.readAsDataURL(audioBlob);
-        reader.onloadend = async () => {
-          const base64Audio = reader.result;
-          if (!unlimitedChat && points < 5) {
-            setShowTopUpModal(true);
-            return;
-          }
-          try {
-            const res = await axiosSecure.post("/forum/message", {
-              receiverId: activePeer._id,
-              content: base64Audio,
-              messageType: "audio",
-            });
-            setMessages((prev) => [...prev, {
-              sender: res.data.message.sender._id,
-              content: base64Audio,
-              messageType: "audio",
-              createdAt: new Date(),
-            }]);
-            if (res.data?.remainingPoints !== undefined) setPoints(res.data.remainingPoints);
-            if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
-          } catch (err) {
-            setErrorMessage(err.response?.data?.error || "Failed to send audio note.");
-          }
-        };
-        stream.getTracks().forEach((track) => track.stop());
-      };
-      mediaRecorderRef.current.start();
-      setIsRecording(true);
-    } catch {
-      setErrorMessage("Microphone access denied. Please allow microphone permissions in your browser.");
+  /* Build message rows with day separators */
+  const messageRows = [];
+  let lastDay = null;
+  messages.forEach((m, idx) => {
+    const day = fmtDay(m.createdAt);
+    if (day && day !== lastDay) {
+      messageRows.push({ kind: "day", label: day, key: `day-${idx}` });
+      lastDay = day;
     }
-  };
+    messageRows.push({ kind: "msg", m, idx });
+  });
 
-  const stopRecordingAudio = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-    }
-  };
-
-  const toggleVideoCall = async () => {
-    if (isVideoActive) {
-      // Stop the local camera preview first.
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
-      }
-      if (localVideoRef.current) localVideoRef.current.srcObject = null;
-      setIsVideoActive(false);
-
-      // Deduct the video-call cost (20 pts/min; free for unlimited plans) based on elapsed minutes.
-      if (activePeer && callStartTimeRef.current) {
-        const minutes = Math.max(1, Math.ceil((Date.now() - callStartTimeRef.current) / 60000));
-        try {
-          const res = await axiosSecure.post("/forum/call/deduct", {
-            minutes,
-            callType: "video",
-            receiverId: activePeer._id,
-          });
-          if (res.data?.remainingPoints !== undefined) setPoints(res.data.remainingPoints);
-          if (res.data?.unlimitedChat !== undefined) setUnlimitedChat(!!res.data.unlimitedChat);
-        } catch (err) {
-          setErrorMessage(err.response?.data?.error || "Failed to deduct video call points.");
-        }
-        callStartTimeRef.current = null;
-      }
-    } else {
-      if (!unlimitedChat && points < 20) {
-        setShowTopUpModal(true);
-        setErrorMessage("You need at least 20 chat points to start a video call.");
-        return;
-      }
-      try {
-        setErrorMessage("");
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        mediaStreamRef.current = stream;
-        setIsVideoActive(true);
-        callStartTimeRef.current = Date.now();
-        setTimeout(() => {
-          if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-        }, 100);
-      } catch {
-        setErrorMessage("Camera access denied. Please enable camera permissions in your browser.");
-      }
-    }
-  };
-
-  const handleTopup = async (tier) => {
-    setTopupLoading(true);
-    setErrorMessage("");
-    try {
-      const res = await axiosSecure.post("/forum/topup-initialize", { packageTier: tier });
-      if (res.data?.authorization_url) {
-        window.location.href = res.data.authorization_url;
-      } else {
-        throw new Error("No redirect URL received.");
-      }
-    } catch (err) {
-      setErrorMessage(err.response?.data?.error || "Could not initialize Paystack payment.");
-    } finally {
-      setTopupLoading(false);
-    }
-  };
+  const dealCostLabel = unlimitedChat ? "∞ plan — messaging & voice notes are free" : `1 Pt per text · 5 Pts per voice note${balance === null ? "" : ` · Balance ${balance} Pts`}`;
 
   return (
-    <div className="h-[calc(100vh-80px)] bg-[#07090e] text-white flex flex-col md:flex-row rounded-3xl overflow-hidden border border-white/10 m-2 sm:m-4 shadow-2xl relative">
-      {errorMessage && (
-        <div className="absolute top-0 inset-x-0 z-50 bg-rose-600/95 text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
-          <span>{errorMessage}</span>
-          <button onClick={() => setErrorMessage("")} className="text-white hover:opacity-75">✕</button>
+    <div className="relative h-[calc(100vh-144px)] h-[calc(100dvh-144px)] md:h-[calc(100vh-80px)] md:h-[calc(100dvh-80px)] bg-[#05070c] text-white flex flex-col rounded-2xl sm:rounded-3xl overflow-hidden border border-amber-500/15 m-2 sm:m-3 shadow-[0_0_60px_-15px_rgba(245,158,11,0.25)]">
+      <style>{`
+        .chat-scroll::-webkit-scrollbar { width: 6px; }
+        .chat-scroll::-webkit-scrollbar-track { background: transparent; }
+        .chat-scroll::-webkit-scrollbar-thumb { background: rgba(251,191,36,0.25); border-radius: 9999px; }
+        .chat-scroll::-webkit-scrollbar-thumb:hover { background: rgba(251,191,36,0.45); }
+        @keyframes cha-shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+        .cha-shine { background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,0.35) 50%, transparent 70%); background-size: 200% 100%; animation: cha-shimmer 2.6s infinite; }
+        @media (prefers-reduced-motion: reduce) { .cha-shine { animation: none; } }
+      `}</style>
+
+      {/* Toasts */}
+      {errorMessage && !showTopUpModal && (
+        <div role="alert" className="absolute top-0 inset-x-0 z-[60] bg-rose-600/95 backdrop-blur text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
+          <span className="min-w-0 pr-3 break-words">{errorMessage}</span>
+          <button onClick={() => setErrorMessage("")} className="text-white/90 hover:text-white shrink-0" aria-label="Dismiss">✕</button>
         </div>
       )}
-      {successMessage && (
-        <div className="absolute top-0 inset-x-0 z-50 bg-emerald-600/95 text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
-          <span>{successMessage}</span>
-          <button onClick={() => setSuccessMessage("")} className="text-white hover:opacity-75">✕</button>
+      {!errorMessage && successMessage && (
+        <div role="status" className="absolute top-0 inset-x-0 z-[60] bg-emerald-600/95 backdrop-blur text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
+          <span className="truncate pr-3">{successMessage}</span>
+          <button onClick={() => setSuccessMessage("")} className="text-white/90 hover:text-white shrink-0" aria-label="Dismiss">✕</button>
         </div>
       )}
 
-      <div className="w-full md:w-80 bg-[#0d121d] border-r border-white/10 flex flex-col shrink-0">
-        <div className="p-4 border-b border-white/10 bg-gradient-to-br from-amber-500/10 via-transparent to-purple-500/10">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-zinc-400">Your Chat Balance</span>
-            {unlimitedChat ? (
-              <span className="px-2.5 py-1 rounded-full text-xs font-black bg-emerald-500 text-zinc-950 flex items-center gap-1">∞ Unlimited</span>
-            ) : (
-              <span className="px-2.5 py-1 rounded-full text-xs font-black bg-amber-500 text-zinc-950 flex items-center gap-1">{points} Pts</span>
-            )}
+      {/* Premium masthead */}
+      <div className="h-14 shrink-0 flex items-center justify-between px-3 sm:px-4 border-b border-amber-500/10 bg-gradient-to-r from-amber-500/[0.07] via-transparent to-purple-500/[0.07]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <CoinIcon className="w-7 h-7 shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-[13px] sm:text-sm font-black tracking-tight leading-none bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200 bg-clip-text text-transparent">Academy Messenger</h1>
+            <p className="text-[9px] text-zinc-500 font-semibold mt-0.5 hidden sm:block">Member-to-member · points-powered</p>
           </div>
+        </div>
+        <div className="flex items-center gap-2">
           {unlimitedChat ? (
-            <p className="text-[11px] text-emerald-400 font-semibold mt-2">Unlimited chat, voice notes &amp; video calls included in your plan.</p>
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-400 text-zinc-950 whitespace-nowrap">∞ UNLIMITED</span>
           ) : (
-            <div className="flex gap-2 mt-3">
-              <button onClick={() => setShowTopUpModal(true)} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 font-bold text-xs text-zinc-950">Top Up Points</button>
-              <button onClick={copyReferral} className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 font-bold text-xs">{copied ? "Copied" : "Invite"}</button>
-            </div>
+            <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-400 text-zinc-950 whitespace-nowrap">{balanceLabel} PTS</span>
           )}
-        </div>
-        <div className="p-3 border-b border-white/10">
-          <input
-            type="text"
-            placeholder="Search students or teachers..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full px-3 py-2 bg-zinc-900 border border-white/10 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500"
-          />
-        </div>
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {searchResults.length > 0 ? (
-            searchResults.map((peer) => (
-              <div
-                key={peer._id}
-                onClick={() => setActivePeer(peer)}
-                className={`p-2.5 rounded-xl flex items-center justify-between cursor-pointer transition ${activePeer?._id === peer._id ? "bg-amber-500/20 border border-amber-500/40 text-white" : "hover:bg-white/5 text-zinc-300"}`}
-              >
-                <div className="flex items-center gap-2.5 truncate">
-                  <Link
-                    to={`/dashboard/profile/${peer._id}`}
-                    onClick={(e) => e.stopPropagation()}
-                    title={`View ${peer.name || "member"} profile`}
-                  >
-                    {peer.photoURL ? (
-                      <img src={peer.photoURL} alt={peer.name} className="w-8 h-8 rounded-full object-cover border border-cyan-500/40 hover:border-amber-400" />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-black flex items-center justify-center text-xs shrink-0 hover:border-amber-400">{peer.name?.[0]?.toUpperCase() || "U"}</div>
-                    )}
-                  </Link>
-                  <div className="truncate">
-                    <h4 className="text-xs font-bold truncate">{peer.name}</h4>
-                    <span className="text-[10px] text-zinc-400 capitalize">{peer.role || "Student"}</span>
-                  </div>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="p-6 text-center text-xs text-zinc-500">Type a name in the search box to find fellow academy members.</div>
-          )}
+          <button
+            onClick={toggleMute}
+            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white transition"
+            title={muted ? "Unmute message chimes" : "Mute message chimes"}
+            aria-label={muted ? "Unmute sounds" : "Mute sounds"}
+          >
+            {muted ? (
+              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6M16 9l6 6"/></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.5 9.5 0 0 1 0 13"/></svg>
+            )}
+          </button>
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col bg-[#07090e]">
-        {activePeer ? (
-          <>
-            <div className="h-16 border-b border-white/10 bg-[#0d121d] px-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <Link
-                  to={`/dashboard/profile/${activePeer._id}`}
-                  title={`View ${activePeer.name || "member"} profile`}
-                >
-                  <div className="w-9 h-9 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-300 font-black flex items-center justify-center text-sm hover:border-amber-400">
-                    {activePeer.photoURL ? (
-                      <img src={activePeer.photoURL} alt={activePeer.name} className="w-9 h-9 rounded-full object-cover" />
+      <div className="flex-1 flex flex-col md:flex-row min-h-0">
+        {/* ── INBOX PANEL ─────────────────────────────────────────── */}
+        <aside className={`w-full md:w-[330px] lg:w-[350px] flex-1 md:flex-none shrink-0 flex-col border-b md:border-b-0 md:border-r border-white/5 bg-[#0b0f17] min-h-0 ${showMobileInbox ? "flex" : "hidden md:flex"}`}>
+          {/* Balance card */}
+          <div className="p-3 sm:p-4 border-b border-white/5 bg-[radial-gradient(120%_150%_at_20%_0%,rgba(245,158,11,0.14),transparent_55%),radial-gradient(120%_150%_at_90%_110%,rgba(168,85,247,0.12),transparent_55%)]">
+            <div className="rounded-2xl border border-amber-500/20 bg-zinc-950/60 backdrop-blur p-3 relative overflow-hidden">
+              <div className="absolute inset-0 cha-shine pointer-events-none opacity-40" />
+              <div className="relative flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CoinIcon className="w-9 h-9 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[9px] uppercase tracking-[0.14em] text-amber-500/90 font-black">Your Chat Balance</p>
+                    {unlimitedChat ? (
+                      <p className="text-lg font-black text-emerald-400 leading-tight">Unlimited<span className="text-[10px] text-emerald-500/80 font-bold align-top ml-1">PLAN</span></p>
                     ) : (
-                      activePeer.name?.[0]?.toUpperCase()
+                      <p className="text-lg font-black text-amber-300 leading-tight" title={balance === null ? "Balance unavailable until confirmed by the server" : undefined}>{balanceLabel}<span className="text-[11px] text-amber-500/90 font-bold ml-1">PTS</span></p>
                     )}
                   </div>
-                </Link>
-                <div>
-                  <Link to={`/dashboard/profile/${activePeer._id}`} className="hover:text-amber-400">
-                    <h3 className="text-sm font-bold text-white leading-tight">{activePeer.name}</h3>
-                  </Link>
-                  <span className="text-[10px] text-emerald-400 font-semibold">• Active Peer</span>
                 </div>
+                {topupLoading && <span className="text-[9px] text-amber-400 font-bold animate-pulse">Please wait…</span>}
               </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={toggleVideoCall} className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition ${isVideoActive ? "bg-rose-500/20 border-rose-500/50 text-rose-400" : "bg-zinc-800 hover:bg-zinc-700 border-white/10 text-zinc-300"}`}>
-                  {isVideoActive ? "Close Camera" : "Camera"}
+              {unlimitedChat && <p className="relative text-[10px] text-emerald-300/90 font-semibold mt-2">Unlimited messaging and voice notes — included in your plan.</p>}
+              {hasNegativeBalance && <p className="relative text-[10px] text-amber-200/90 font-semibold mt-2">Your recorded balance is negative. Contact support to review it before topping up.</p>}
+              <div className="relative flex gap-2 mt-2.5">
+                {!unlimitedChat && <button onClick={() => setShowTopUpModal(true)} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-black text-[11px] tracking-wide transition shadow-lg shadow-amber-500/20">⚡ Top Up Points</button>}
+                <button onClick={copyReferral} disabled={!user?.referralCode} className={`px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-200 transition disabled:opacity-40 disabled:cursor-not-allowed ${unlimitedChat ? "flex-1" : ""}`} title={user?.referralCode ? "Copy your referral link" : "Your referral code is unavailable"}>
+                  {copied ? "Copied ✓" : "Invite"}
                 </button>
               </div>
             </div>
+          </div>
 
-            {isVideoActive && (
-              <div className="h-56 sm:h-64 bg-zinc-950 border-b border-white/10 p-3 flex gap-3 items-center justify-center relative">
-                <div className="w-full sm:w-80 h-full bg-zinc-900 rounded-2xl border border-cyan-500/30 overflow-hidden relative shadow-lg">
-                  <video ref={localVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                  <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 text-[10px] font-bold text-cyan-400">Your Camera</span>
-                </div>
-              </div>
-            )}
+          {/* Search + filters */}
+          <div className="p-3 border-b border-white/5 space-y-2">
+            <div className="relative">
+              <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input
+                type="text"
+                placeholder="Search students, teachers, admins…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-3 py-2.5 bg-zinc-900/80 border border-white/10 rounded-xl text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 focus:ring-1 focus:ring-amber-500/30 transition"
+                aria-label="Search members"
+              />
+            </div>
+            <div className="flex gap-1.5" role="group" aria-label="Filter by role">
+              {[
+                { id: "all", label: "All" },
+                { id: "student", label: "Students" },
+                { id: "teacher", label: "Teachers" },
+                { id: "admin", label: "Admins" },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={roleFilter === t.id}
+                  onClick={() => setRoleFilter(t.id)}
+                  className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold tracking-wide border transition ${roleFilter === t.id ? "bg-amber-500/15 border-amber-500/40 text-amber-300" : "bg-white/[0.03] border-white/5 text-zinc-500 hover:text-zinc-300"}`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
-            <div
-              ref={messagesContainerRef}
-              onScroll={() => {
-                const container = messagesContainerRef.current;
-                if (!container) return;
-                const threshold = 80;
-                isAtBottomRef.current =
-                  container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
-                if (isAtBottomRef.current) {
-                  lastReadCountRef.current = messages.length;
-                  setJumpToBottomVisible(false);
-                }
-              }}
-              className="flex-1 overflow-y-auto p-4 space-y-3"
-            >
-              <div className="text-center text-[10px] text-zinc-500 my-1">{unlimitedChat ? "🔓 Unlimited plan • free messaging, voice & video" : "🔒 Direct peer-to-peer session • 1 Pt/text • 5 Pts/audio"}</div>
-              {messages.map((m, idx) => {
-                const isMe = m.sender === (user?._id || "me") || m.sender === user?._id;
+          {/* Member list */}
+          <div className="flex-1 overflow-y-auto chat-scroll p-2 space-y-1 min-h-0">
+            {isSearching ? (
+              <p role="status" className="p-6 text-center text-xs text-zinc-500">Searching members…</p>
+            ) : sortedResults.length > 0 ? (
+              sortedResults.map((peer) => {
+                const pinned = !!pins[peer._id];
+                const selected = sameId(activePeer?._id, peer._id);
                 return (
-                  <div key={idx} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                    <div className={`max-w-xs sm:max-w-md p-3 rounded-2xl text-xs ${isMe ? "bg-gradient-to-r from-amber-500 to-amber-600 text-zinc-950 font-medium" : "bg-zinc-800 text-white border border-white/10"}`}>
-                      {m.messageType === "audio" ? (
-                        <div className="flex items-center gap-2">
-                          <audio src={m.content} controls className="h-8 max-w-[200px]" />
-                        </div>
+                  <div
+                    key={peer._id}
+                    onClick={() => openPeer(peer)}
+                    className={`group p-2.5 rounded-xl flex items-center gap-2.5 cursor-pointer transition border ${selected ? "bg-amber-500/10 border-amber-500/40 shadow-[inset_0_0_20px_rgba(245,158,11,0.06)]" : "border-transparent hover:bg-white/[0.04]"}`}
+                  >
+                    <Link to={`/dashboard/profile/${peer._id}`} onClick={(e) => e.stopPropagation()} title={`View ${peer.name || "member"}'s profile`} className="shrink-0">
+                      {peer.photoURL ? (
+                        <img src={peer.photoURL} alt={peer.name} className="w-10 h-10 rounded-full object-cover border border-cyan-500/30 hover:border-amber-400 transition" />
                       ) : (
-                        <span>{m.content}</span>
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-500/25 to-purple-500/25 border border-cyan-500/30 text-cyan-200 font-black flex items-center justify-center text-sm hover:border-amber-400 transition">
+                          {peer.name?.[0]?.toUpperCase() || "U"}
+                        </div>
                       )}
-                    </div>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); openPeer(peer); }}
+                      aria-label={`Open conversation with ${peer.name}`}
+                      aria-current={selected ? "true" : undefined}
+                      className="flex-1 min-w-0 text-left"
+                    >
+                      <span className="block text-xs font-bold truncate text-zinc-100">{peer.name}</span>
+                      <span className={`inline-flex mt-1 px-1.5 py-0.5 rounded-md border text-[9px] font-black uppercase tracking-wider ${roleTone(peer.role)}`}>{peer.role || "student"}</span>
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); togglePin(peer._id); }}
+                      type="button"
+                      className={`p-2 rounded-lg transition shrink-0 ${pinned ? "text-amber-400" : "text-zinc-500 hover:text-amber-300 hover:bg-white/5"}`}
+                      title={pinned ? "Unpin" : preferencesAllowed ? "Pin to top" : "Pin for this session; enable preference cookies to remember"}
+                      aria-pressed={pinned}
+                      aria-label={pinned ? "Unpin conversation" : "Pin conversation to top"}
+                    >
+                      <svg viewBox="0 0 24 24" fill={pinned ? "currentColor" : "none"} className="w-4 h-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 17v5M9 3h6l-1.2 6.5 3.2 2.5v2H7v-2l3.2-2.5L9 3Z"/></svg>
+                    </button>
                   </div>
                 );
-              })}
-              <div ref={messagesEndRef} />
-            </div>
-
-            <form onSubmit={handleSendMessage} className="p-3 bg-[#0d121d] border-t border-white/10 flex items-center gap-2">
-              <button type="button" onClick={isRecording ? stopRecordingAudio : startRecordingAudio} className={`p-2.5 rounded-xl border transition ${isRecording ? "bg-rose-500 text-white border-rose-600 animate-pulse" : "bg-zinc-800 hover:bg-zinc-700 text-cyan-400 border-white/10"}`} title={isRecording ? "Click to finish and send audio note" : "Hold/Click to record audio note"}>
-                {isRecording ? "Stop" : "Mic"}
-              </button>
-              <input type="text" placeholder={isRecording ? "Recording audio voice note..." : unlimitedChat ? "Type message (free)..." : "Type message (1 pt)..."} disabled={isRecording} value={inputMsg} onChange={(e) => setInputMsg(e.target.value)} className="flex-1 bg-zinc-900 border border-white/10 rounded-xl px-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500 disabled:opacity-50" />
-              <button type="submit" disabled={isRecording || !inputMsg.trim()} className="p-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold transition disabled:opacity-40 shadow-lg shadow-amber-500/20">Send</button>
-            </form>
-            {jumpToBottomVisible && (
-              <button
-                onClick={() => {
-                  scrollToBottom();
-                  setJumpToBottomVisible(false);
-                }}
-                className="fixed bottom-24 right-6 z-50 p-3 rounded-full bg-amber-500 hover:bg-amber-400 text-zinc-950 shadow-xl shadow-amber-500/30 transition transform hover:scale-110"
-                title="New messages — click to jump to latest"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 24" fill="currentColor">
-                  <path d="M7 10l5 5 5-5z" />
-                </svg>
-              </button>
+              })
+            ) : (
+              <div className="p-6 text-center">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center mb-2">
+                  <svg viewBox="0 0 24 24" fill="none" className="w-6 h-6 text-amber-500" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+                </div>
+                <p className="text-xs font-bold text-zinc-300">{searchQuery ? `No members match “${searchQuery}”` : roleFilter !== "all" ? "No members in this category" : "Find your classmates & instructors"}</p>
+                <p className="text-[10px] text-zinc-500 mt-1">Try a different name or role filter.</p>
+              </div>
             )}
-          </>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-zinc-500">
-            <h3 className="text-sm font-bold text-zinc-300">No Conversation Selected</h3>
-            <p className="text-xs max-w-sm mt-1">Select a student or instructor from the left list to start messaging, sending voice notes, or opening camera sessions.</p>
           </div>
-        )}
+          {!preferencesAllowed && (muted || Object.keys(pins).length > 0) && (
+            <p className="px-4 pb-3 text-[10px] text-zinc-500">Pins and mute last for this session. <button type="button" onClick={openCookieSettings} className="text-amber-400 underline">Cookie settings</button></p>
+          )}
+        </aside>
+
+        {/* ── CONVERSATION ─────────────────────────────────────────── */}
+        <main className={`flex-1 flex-col min-w-0 min-h-0 bg-[#070a10] ${showMobileInbox ? "hidden md:flex" : "flex"}`}>
+          {activePeer ? (
+            <>
+              {/* Peer header */}
+              <div className="h-16 shrink-0 border-b border-white/5 bg-[#0b0f17]/90 backdrop-blur px-3 sm:px-4 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                  <button type="button" onClick={showInbox} aria-label="Back to members" className="md:hidden p-2 rounded-xl text-zinc-300 hover:bg-white/10 transition shrink-0">
+                    <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                  </button>
+                  <Link to={`/dashboard/profile/${activePeer._id}`} title={`View ${activePeer.name || "member"}'s profile`} className="shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500/25 to-amber-500/20 border border-purple-400/30 text-purple-200 font-black flex items-center justify-center text-sm hover:border-amber-400 transition overflow-hidden">
+                      {activePeer.photoURL ? (
+                        <img src={activePeer.photoURL} alt={activePeer.name} className="w-10 h-10 rounded-full object-cover" />
+                      ) : (
+                        activePeer.name?.[0]?.toUpperCase()
+                      )}
+                    </div>
+                  </Link>
+                  <div className="min-w-0">
+                    <Link to={`/dashboard/profile/${activePeer._id}`} className="hover:text-amber-300 transition">
+                      <h3 className="text-[13px] sm:text-sm font-bold text-white leading-tight truncate">{activePeer.name}</h3>
+                    </Link>
+                    <span className="text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">{activePeer.role || "Student"} · Academy member</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleCameraCheck}
+                  disabled={isCameraLoading}
+                  className={`px-3 py-2 rounded-xl border text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 ${isCameraCheck ? "bg-rose-500/15 border-rose-500/50 text-rose-300" : "bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300 hover:text-white"}`}
+                  title="Free camera check — frames you locally, nothing is sent or recorded. Two-way calling is not available yet."
+                  aria-label={isCameraCheck ? "End camera check" : "Start camera check"}
+                >
+                  {isCameraCheck ? (
+                    <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/><path d="M4 4l16 16"/></svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></svg>
+                  )}
+                  <span className="hidden sm:inline">{isCameraCheck ? "End Check" : "Camera Check"}</span>
+                </button>
+              </div>
+
+              {/* Camera check strip — free, local, honest */}
+              {isCameraCheck && (
+                <div className="shrink-0 border-b border-white/5 bg-zinc-950 px-3 py-2.5 flex items-center gap-3">
+                  <div className="w-40 sm:w-52 h-24 sm:h-28 rounded-xl border border-cyan-500/25 overflow-hidden relative bg-black shrink-0">
+                    <video ref={localVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                    <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-black text-cyan-400 tracking-wider">YOU · LOCAL ONLY</span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-[11px] font-bold text-cyan-300">Camera check — framing &amp; lighting</p>
+                    <p className="text-[9px] text-zinc-500 mt-1 leading-snug">Free and private: this preview stays on your device and no points are deducted. Two-way calling is not available yet.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* Messages */}
+              <div
+                ref={messagesContainerRef}
+                onScroll={() => {
+                  const container = messagesContainerRef.current;
+                  if (!container) return;
+                  const threshold = 80;
+                  isAtBottomRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+                  if (isAtBottomRef.current) {
+                    lastReadCountRef.current = messages.length;
+                    setJumpToBottomVisible(false);
+                  }
+                }}
+                className="flex-1 overflow-y-auto chat-scroll p-3 sm:p-4 space-y-2.5 min-h-0 bg-[radial-gradient(90%_60%_at_50%_0%,rgba(245,158,11,0.04),transparent_60%)]"
+              >
+                <div className="text-center"><span className="inline-block text-[9px] sm:text-[10px] text-zinc-500 font-semibold border border-white/5 bg-white/[0.03] rounded-full px-3 py-1">{dealCostLabel}</span></div>
+
+                {historyLoading && <p role="status" className="text-center text-xs text-zinc-500 py-4">Loading conversation…</p>}
+                {messageRows.map((row) => {
+                  if (row.kind === "day") {
+                    return (
+                      <div key={row.key} className="flex items-center gap-3 py-1">
+                        <div className="flex-1 h-px bg-white/5" />
+                        <span className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600">{row.label}</span>
+                        <div className="flex-1 h-px bg-white/5" />
+                      </div>
+                    );
+                  }
+                  const m = row.m;
+                  const isMe = sameId(senderIdOf(m), myId);
+                  const isAudio = m.messageType === "audio";
+                  return (
+                    <div key={m._id || row.idx} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
+                      <div className={`max-w-[78%] sm:max-w-md group ${isMe ? "items-end" : "items-start"} flex flex-col`}>
+                        <div className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${isMe ? "bg-gradient-to-br from-amber-400 to-amber-600 text-zinc-950 font-medium rounded-br-md shadow-amber-500/10" : "bg-zinc-800/90 text-zinc-100 border border-white/5 rounded-bl-md"}`}>
+                          {isAudio ? (
+                            <div className="flex items-center gap-2.5 py-0.5">
+                              <WaveformIcon bars={4} tone={isMe ? "text-amber-900" : "text-amber-400"} />
+                              <audio src={m.content} controls preload="none" className="h-8 w-40 sm:w-52" aria-label="Voice note" />
+                            </div>
+                          ) : (
+                            <span className="whitespace-pre-wrap break-words">{m.content}</span>
+                          )}
+                        </div>
+                        <span className={`text-[10px] text-zinc-500 font-semibold mt-1 px-1 ${isMe ? "text-right" : ""}`}>{fmtTime(m.createdAt)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Quick openers — first-message starters for a fresh thread */}
+              {!historyLoading && messages.length === 0 && (
+                <div className="shrink-0 px-3 sm:px-4 pb-2 bg-[#0b0f17]">
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_OPENERS.map((opener) => (
+                      <button
+                        key={opener}
+                        type="button"
+                        onClick={() => { setInputMsg(opener); composerRef.current?.focus(); }}
+                        className="text-[10px] text-amber-200/90 border border-amber-500/25 bg-amber-500/[0.06] hover:bg-amber-500/[0.12] hover:border-amber-400/50 rounded-full px-3 py-1.5 font-semibold transition"
+                      >
+                        “{opener}”
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Composer */}
+              <form onSubmit={handleSendMessage} aria-busy={isSending || isPreparingRecording} className="shrink-0 border-t border-amber-500/10 bg-[#0b0f17] p-2.5 sm:p-3">
+                {isRecording ? (
+                  <div className="flex items-center gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/[0.08] px-3 py-2.5">
+                    <span className="relative flex w-3.5 h-3.5 shrink-0">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-60" />
+                      <span className="relative inline-flex rounded-full w-3.5 h-3.5 bg-rose-500" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-black text-rose-300 tracking-wide">REC · {fmtDuration(recordSeconds)} <span className="text-rose-400/70 font-bold">/ {fmtDuration(RECORD_CAP_SECONDS)}</span></p>
+                      <p className="text-[9px] text-rose-400/70 font-semibold">Voice note auto-sends at the cap — or tap send.</p>
+                    </div>
+                    <button type="button" onClick={cancelRecording} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-400 hover:text-white transition" title="Discard recording" aria-label="Discard recording">
+                      <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg>
+                    </button>
+                    <button type="button" onClick={stopRecordAndMaybeSend} className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] tracking-wide transition" aria-label="Send voice note">SEND ●</button>
+                  </div>
+                ) : (
+                  <div className="flex items-end gap-2">
+                    <button
+                      type="button"
+                      onClick={startRecordingAudio}
+                      disabled={isSending || isPreparingRecording}
+                      className="p-3 rounded-2xl bg-white/5 hover:bg-cyan-500/10 border border-white/10 hover:border-cyan-500/40 text-cyan-400 transition shrink-0 disabled:opacity-40"
+                      title={`Record voice note · ${unlimitedChat ? "free" : `${AUDIO_COST} Pts`}`}
+                      aria-label={isPreparingRecording ? "Preparing microphone" : "Record voice note"}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 19v3"/></svg>
+                    </button>
+                    <div className="flex-1 min-w-0 relative">
+                      <textarea
+                        ref={composerRef}
+                        rows={1}
+                        placeholder={unlimitedChat ? "Message — free, unlimited…" : `Message · ${TEXT_COST} Pt…`}
+                        value={inputMsg}
+                        onChange={(e) => setInputMsg(e.target.value)}
+                        onKeyDown={handleComposerKeyDown}
+                        className="w-full resize-none bg-zinc-900/80 border border-white/10 rounded-2xl pl-4 pr-12 py-3 text-xs leading-relaxed text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60 focus:ring-1 focus:ring-amber-500/30 transition"
+                        aria-label="Type a message"
+                      />
+                      {inputMsg.length > 600 && (
+                        <span className="absolute right-3 bottom-2.5 text-[9px] font-bold text-zinc-500">{inputMsg.length}</span>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={!inputMsg.trim() || isSending || isPreparingRecording}
+                      className="p-3 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-bold transition disabled:opacity-30 disabled:saturate-0 shrink-0 shadow-lg shadow-amber-500/20"
+                      aria-label="Send message"
+                    >
+                      <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5"><path d="M3.4 20.4 21 12 3.4 3.6 3 10l11 2-11 2 .4 6.4Z"/></svg>
+                    </button>
+                  </div>
+                )}
+                <div className="flex items-center justify-between mt-1.5 px-1">
+                  <span className="text-[8px] sm:text-[9px] text-zinc-600 font-semibold">{isSending ? "Sending…" : isPreparingRecording ? "Preparing microphone…" : <>Enter to send · Shift+Enter for new line · {unlimitedChat ? "∞ free" : balance === null ? "balance unavailable" : `balance ${balance} Pts`}</>}</span>
+                  <span className="text-[8px] sm:text-[9px] text-zinc-700 font-semibold">Members only · be respectful</span>
+                </div>
+              </form>
+
+              {jumpToBottomVisible && (
+                <button
+                  onClick={() => { scrollToBottom(); setJumpToBottomVisible(false); }}
+                  className="absolute bottom-28 right-4 sm:right-6 z-40 flex items-center gap-1.5 pl-2.5 pr-3 py-2 rounded-full bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-black shadow-xl shadow-amber-500/30 transition"
+                  aria-label="Jump to latest messages"
+                >
+                  <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4"><path d="M7 10l5 5 5-5z"/></svg>
+                  NEW MESSAGES
+                </button>
+              )}
+            </>
+          ) : (
+            /* Empty conversation state — premium */
+            <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-10 text-center bg-[radial-gradient(60%_50%_at_50%_40%,rgba(245,158,11,0.07),transparent_70%)]">
+              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-gradient-to-br from-amber-400/20 via-amber-500/10 to-transparent border border-amber-500/30 flex items-center justify-center shadow-2xl shadow-amber-500/10">
+                <CoinIcon className="w-11 h-11 sm:w-14 sm:h-14" />
+              </div>
+              <h3 className="text-base sm:text-lg font-black text-zinc-100 mt-5 tracking-tight">Academy Messenger</h3>
+              <p className="text-[11px] sm:text-xs text-zinc-500 max-w-sm mt-1.5 leading-relaxed">Pick a member on the left to start talking. Voice notes, points and referrals — all inside the Academy, all in one place.</p>
+              <div className="flex flex-wrap justify-center gap-2 mt-5 max-w-md">
+                {QUICK_OPENERS.map((opener) => (
+                  <span key={opener} className="text-[10px] text-amber-200/80 border border-amber-500/25 bg-amber-500/[0.06] rounded-full px-3 py-1.5 font-semibold">“{opener.slice(0, 34)}{opener.length > 34 ? "…" : ""}”</span>
+                ))}
+              </div>
+              <p className="text-[9px] text-zinc-600 font-semibold mt-6">Select a conversation first — openers unlock as soon as you pick someone.</p>
+            </div>
+          )}
+        </main>
       </div>
 
+      {/* ── TOP-UP MODAL ─────────────────────────────────────────── */}
       {showTopUpModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-[#0d121d] border border-white/10 rounded-3xl p-6 shadow-2xl relative">
-            <button onClick={() => setShowTopUpModal(false)} className="absolute top-4 right-4 text-zinc-400 hover:text-white">✕</button>
-            <h3 className="text-lg font-black text-white text-center">Top Up Chat Points</h3>
-            <p className="text-xs text-zinc-400 text-center mt-1 mb-6">Instant activation via Paystack card or bank transfer.</p>
-            <div className="space-y-3">
-              <div onClick={() => !topupLoading && handleTopup("starter")} className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-white/10 flex items-center justify-between cursor-pointer transition hover:border-amber-500/40">
-                <div><h4 className="text-sm font-bold text-white">Starter Pack</h4><p className="text-[11px] text-zinc-400">200 Points</p></div>
-                <span className="font-extrabold text-amber-400 text-sm">₦1,000</span>
-              </div>
-              <div onClick={() => !topupLoading && handleTopup("pro")} className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-amber-500/40 flex items-center justify-between cursor-pointer transition hover:border-amber-500">
-                <div><h4 className="text-sm font-bold text-white">Pro Community Pack</h4><p className="text-[11px] text-zinc-400">600 Points</p></div>
-                <span className="font-extrabold text-amber-400 text-sm">₦2,500</span>
-              </div>
-              <div onClick={() => !topupLoading && handleTopup("elite")} className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-white/10 flex items-center justify-between cursor-pointer transition hover:border-amber-500/40">
-                <div><h4 className="text-sm font-bold text-white">Elite Networker Pack</h4><p className="text-[11px] text-zinc-400">1,500 Points</p></div>
-                <span className="font-extrabold text-amber-400 text-sm">₦5,000</span>
-              </div>
+        <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Top up chat points">
+          <div ref={topupDialogRef} className="max-w-md w-full bg-[#0d111a] border border-amber-500/25 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-amber-500/10 relative max-h-full overflow-y-auto chat-scroll">
+            <button ref={closeTopupRef} onClick={() => setShowTopUpModal(false)} className="absolute top-4 right-4 text-zinc-500 hover:text-white transition" aria-label="Close">
+              <svg viewBox="0 0 24 24" fill="none" className="w-5 h-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+            <div className="text-center">
+              <CoinIcon className="w-12 h-12 mx-auto" />
+              <h3 className="text-lg font-black text-white mt-2 tracking-tight">Top Up Chat Points</h3>
+              <p className="text-[10px] text-zinc-500 font-semibold mt-0.5">Checkout via Paystack</p>
             </div>
-            {topupLoading && <div className="mt-4 flex items-center justify-center gap-2 text-xs text-amber-400"><span>Connecting to Paystack gateway...</span></div>}
+            {errorMessage && (
+              <div role="alert" className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-200 text-xs font-semibold p-3 flex items-start justify-between gap-3">
+                <span className="min-w-0 break-words">{errorMessage}</span>
+                <button type="button" onClick={() => setErrorMessage("")} aria-label="Dismiss error" className="text-rose-200 hover:text-white shrink-0">✕</button>
+              </div>
+            )}
+            <div className="space-y-2.5 mt-5">
+              {TOP_UP_TIERS.map((tier) => (
+                <button
+                  key={tier.id}
+                  onClick={() => !topupLoading && handleTopup(tier.id)}
+                  disabled={topupLoading}
+                  className={`w-full text-left p-3.5 rounded-2xl bg-gradient-to-r ${tier.accent} border ${tier.ring} ${tier.id === "pro" ? "shadow-lg shadow-amber-500/20" : ""} flex items-center justify-between gap-3 transition hover:scale-[1.02] active:scale-[0.99] disabled:opacity-60 group`}
+                >
+                  <div className="min-w-0">
+                    {tier.tag && <span className="inline-block text-[8px] font-black tracking-[0.18em] text-zinc-950 bg-white/85 rounded-full px-2 py-0.5 mb-1.5">{tier.tag}</span>}
+                    <h4 className="text-[12px] font-black text-white drop-shadow">{tier.name}</h4>
+                    <p className="text-[9px] text-white/85 font-semibold mt-0.5">{tier.points.toLocaleString()} points · {tier.perPoint}</p>
+                    <p className="text-[8px] text-white/60 font-medium mt-1 leading-snug">{tier.perk}</p>
+                  </div>
+                  <span className="text-base font-black text-white drop-shadow shrink-0 group-hover:scale-110 transition-transform">{tier.price}</span>
+                </button>
+              ))}
+            </div>
+            <p className="text-[10px] text-zinc-400 text-center font-semibold mt-4">Texts cost {TEXT_COST} point · voice notes cost {AUDIO_COST} points</p>
+            {topupLoading && <p className="text-[10px] text-amber-400 font-bold text-center mt-3 animate-pulse">Connecting to Paystack gateway…</p>}
           </div>
         </div>
       )}
