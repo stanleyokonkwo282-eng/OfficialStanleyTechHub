@@ -2,16 +2,14 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import useAuth from "../../hooks/useAuth";
+import useForumCalling from "../../hooks/useForumCalling";
+import ForumCallOverlay from "../../components/common/ForumCallOverlay";
 import { playMessageSound, showBrowserNotification } from "../../utils/sound";
 import { canUse, onConsentChange, openCookieSettings } from "../../utils/cookieConsent";
 
-/* Academy Messenger — premium member-to-member chat
- * Design: Academy dark + gold, elevated to flagship quality.
- * Honesty rules baked in:
- *  - Camera is a FREE local framing check. No points are deducted for it
- *    (the old build charged 20 pts for a one-way preview — that charge is gone).
- *  - No fake presence/"online", no fake read receipts, no fake typing dots.
- *  - Two-way "Academy Live" calling is NOT shipped in this build and is not faked.
+/* Academy Messenger — premium member-to-member chat.
+ * The camera check is local and free; real two-way calls are free too.
+ * We do not invent presence, read receipts or typing indicators.
  */
 
 const TEXT_COST = 1;
@@ -177,6 +175,8 @@ export default function StudentChatForum() {
   const [preferencesAllowed, setPreferencesAllowed] = useState(() => canUse("preferences"));
   const [showMobileInbox, setShowMobileInbox] = useState(true);
   const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
+  const calling = useForumCalling(axiosSecure, setErrorMessage, setSuccessMessage);
+  const callOverlayVisible = !!(calling.call || calling.incoming);
 
   const mountedRef = useRef(false);
   const activePeerIdRef = useRef(null);
@@ -266,7 +266,9 @@ export default function StudentChatForum() {
   }, [myId]);
 
   useEffect(() => {
-    if (!showTopUpModal) return undefined;
+    // Only the foreground dialog may trap focus. The top-up dialog is hidden
+    // temporarily while a call invitation or session is on screen.
+    if (!showTopUpModal || callOverlayVisible) return undefined;
     const previousFocus = document.activeElement;
     closeTopupRef.current?.focus();
     const handleDialogKeys = (event) => {
@@ -284,7 +286,7 @@ export default function StudentChatForum() {
       window.removeEventListener("keydown", handleDialogKeys);
       if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
     };
-  }, [showTopUpModal]);
+  }, [showTopUpModal, callOverlayVisible]);
 
   useEffect(() => {
     if (isCameraCheck && localVideoRef.current && mediaStreamRef.current) {
@@ -697,6 +699,25 @@ export default function StudentChatForum() {
     }
   };
 
+  const startPeerCall = (type) => {
+    if (!activePeer) return;
+    cancelRecording();
+    stopCameraCheck();
+    setShowTopUpModal(false);
+    setErrorMessage("");
+    setSuccessMessage("");
+    calling.start(activePeer, type);
+  };
+
+  const acceptIncomingCall = () => {
+    cancelRecording();
+    stopCameraCheck();
+    setShowTopUpModal(false);
+    setErrorMessage("");
+    setSuccessMessage("");
+    calling.accept();
+  };
+
   const openPeer = (peer) => {
     setShowMobileInbox(false);
     if (sameId(activePeerIdRef.current, peer._id)) return;
@@ -789,7 +810,7 @@ export default function StudentChatForum() {
     messageRows.push({ kind: "msg", m, idx });
   });
 
-  const dealCostLabel = unlimitedChat ? "∞ plan — messaging & voice notes are free" : `1 Pt per text · 5 Pts per voice note${balance === null ? "" : ` · Balance ${balance} Pts`}`;
+  const dealCostLabel = unlimitedChat ? "∞ plan — messaging, voice notes & calls are free" : `1 Pt per text · 5 Pts per voice note · Calls free${balance === null ? "" : ` · Balance ${balance} Pts`}`;
 
   return (
     <div className="relative h-[calc(100vh-144px)] h-[calc(100dvh-144px)] md:h-[calc(100vh-80px)] md:h-[calc(100dvh-80px)] bg-[#05070c] text-white flex flex-col rounded-2xl sm:rounded-3xl overflow-hidden border border-amber-500/15 m-2 sm:m-3 shadow-[0_0_60px_-15px_rgba(245,158,11,0.25)]">
@@ -804,13 +825,13 @@ export default function StudentChatForum() {
       `}</style>
 
       {/* Toasts */}
-      {errorMessage && !showTopUpModal && (
-        <div role="alert" className="absolute top-0 inset-x-0 z-[60] bg-rose-600/95 backdrop-blur text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
+      {errorMessage && (!showTopUpModal || callOverlayVisible) && (
+        <div role="alert" className="absolute top-0 inset-x-0 z-[90] bg-rose-600/95 backdrop-blur text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
           <span className="min-w-0 pr-3 break-words">{errorMessage}</span>
           <button onClick={() => setErrorMessage("")} className="text-white/90 hover:text-white shrink-0" aria-label="Dismiss">✕</button>
         </div>
       )}
-      {!errorMessage && successMessage && (
+      {!errorMessage && successMessage && !callOverlayVisible && (
         <div role="status" className="absolute top-0 inset-x-0 z-[60] bg-emerald-600/95 backdrop-blur text-white text-xs font-bold py-2.5 px-4 flex items-center justify-between shadow-lg">
           <span className="truncate pr-3">{successMessage}</span>
           <button onClick={() => setSuccessMessage("")} className="text-white/90 hover:text-white shrink-0" aria-label="Dismiss">✕</button>
@@ -1000,21 +1021,29 @@ export default function StudentChatForum() {
                     <span className="text-[9px] text-zinc-500 font-semibold uppercase tracking-wider">{activePeer.role || "Student"} · Academy member</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={toggleCameraCheck}
-                  disabled={isCameraLoading}
-                  className={`px-3 py-2 rounded-xl border text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 ${isCameraCheck ? "bg-rose-500/15 border-rose-500/50 text-rose-300" : "bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300 hover:text-white"}`}
-                  title="Free camera check — frames you locally, nothing is sent or recorded. Two-way calling is not available yet."
-                  aria-label={isCameraCheck ? "End camera check" : "Start camera check"}
-                >
-                  {isCameraCheck ? (
-                    <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/><path d="M4 4l16 16"/></svg>
-                  ) : (
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                  <button type="button" onClick={() => startPeerCall("audio")} aria-label="Start voice call" title="Start a free voice call — both members must have Messenger open" className="p-2 sm:p-2.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 transition">
+                    <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3.1 5.2 2 2 0 0 1 5.1 3h3a2 2 0 0 1 2 1.7l.4 2.8a2 2 0 0 1-.6 1.7L8.6 10.5a16 16 0 0 0 4.9 4.9l1.3-1.3a2 2 0 0 1 1.7-.6l2.8.4a2 2 0 0 1 1.7 2Z"/></svg>
+                  </button>
+                  <button type="button" onClick={() => startPeerCall("video")} aria-label="Start video call" title="Start a free video call — both members must have Messenger open" className="p-2 sm:p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition">
                     <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></svg>
-                  )}
-                  <span className="hidden sm:inline">{isCameraCheck ? "End Check" : "Camera Check"}</span>
-                </button>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleCameraCheck}
+                    disabled={isCameraLoading}
+                    className={`px-2 sm:px-3 py-2 rounded-xl border text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 ${isCameraCheck ? "bg-rose-500/15 border-rose-500/50 text-rose-300" : "bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300 hover:text-white"}`}
+                    title="Free local camera check — nothing is transmitted or recorded."
+                    aria-label={isCameraCheck ? "End camera check" : "Start camera check"}
+                  >
+                    {isCameraCheck ? (
+                      <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/><path d="M4 4l16 16"/></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" className="w-4 h-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 11 5-3v8l-5-3"/></svg>
+                    )}
+                    <span className="hidden lg:inline">{isCameraCheck ? "End Check" : "Camera Check"}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Camera check strip — free, local, honest */}
@@ -1026,7 +1055,7 @@ export default function StudentChatForum() {
                   </div>
                   <div className="min-w-0">
                     <p className="text-[10px] sm:text-[11px] font-bold text-cyan-300">Camera check — framing &amp; lighting</p>
-                    <p className="text-[9px] text-zinc-500 mt-1 leading-snug">Free and private: this preview stays on your device and no points are deducted. Two-way calling is not available yet.</p>
+                    <p className="text-[9px] text-zinc-500 mt-1 leading-snug">This free preview stays on your device. Use the voice or video button above to start a separate two-way call.</p>
                   </div>
                 </div>
               )}
@@ -1179,7 +1208,7 @@ export default function StudentChatForum() {
                 <CoinIcon className="w-11 h-11 sm:w-14 sm:h-14" />
               </div>
               <h3 className="text-base sm:text-lg font-black text-zinc-100 mt-5 tracking-tight">Academy Messenger</h3>
-              <p className="text-[11px] sm:text-xs text-zinc-500 max-w-sm mt-1.5 leading-relaxed">Pick a member on the left to start talking. Voice notes, points and referrals — all inside the Academy, all in one place.</p>
+              <p className="text-[11px] sm:text-xs text-zinc-500 max-w-sm mt-1.5 leading-relaxed">Pick a member on the left to start talking. Voice notes, free calls, points and referrals — all inside the Academy.</p>
               <div className="flex flex-wrap justify-center gap-2 mt-5 max-w-md">
                 {QUICK_OPENERS.map((opener) => (
                   <span key={opener} className="text-[10px] text-amber-200/80 border border-amber-500/25 bg-amber-500/[0.06] rounded-full px-3 py-1.5 font-semibold">“{opener.slice(0, 34)}{opener.length > 34 ? "…" : ""}”</span>
@@ -1191,8 +1220,10 @@ export default function StudentChatForum() {
         </main>
       </div>
 
+      <ForumCallOverlay key={calling.call?.id || calling.incoming?.id || "idle"} calling={calling} onAccept={acceptIncomingCall} />
+
       {/* ── TOP-UP MODAL ─────────────────────────────────────────── */}
-      {showTopUpModal && (
+      {showTopUpModal && !callOverlayVisible && (
         <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Top up chat points">
           <div ref={topupDialogRef} className="max-w-md w-full bg-[#0d111a] border border-amber-500/25 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-amber-500/10 relative max-h-full overflow-y-auto chat-scroll">
             <button ref={closeTopupRef} onClick={() => setShowTopUpModal(false)} className="absolute top-4 right-4 text-zinc-500 hover:text-white transition" aria-label="Close">
@@ -1227,7 +1258,7 @@ export default function StudentChatForum() {
                 </button>
               ))}
             </div>
-            <p className="text-[10px] text-zinc-400 text-center font-semibold mt-4">Texts cost {TEXT_COST} point · voice notes cost {AUDIO_COST} points</p>
+            <p className="text-[10px] text-zinc-400 text-center font-semibold mt-4">Texts cost {TEXT_COST} point · voice notes cost {AUDIO_COST} points · calls are free</p>
             {topupLoading && <p className="text-[10px] text-amber-400 font-bold text-center mt-3 animate-pulse">Connecting to Paystack gateway…</p>}
           </div>
         </div>
