@@ -29,6 +29,7 @@ const Portfolio = lazyImport(() => import("../pages/Portfolio"));
 const Contact = lazyImport(() => import("../pages/Contact"));
 const ManageCertificates = lazyImport(() => import("../pages/admin/ManageCertificates"));
 const ManageBroadcasts = lazyImport(() => import("../pages/admin/ManageBroadcasts"));
+const ManageSocialLinks = lazyImport(() => import("../pages/admin/ManageSocialLinks"));
 const AdminManagePayouts = lazyImport(() => import("../pages/admin/AdminManagePayouts"));
 const AdminDailySummary = lazyImport(() => import("../pages/admin/AdminDailySummary"));
 const ManageCourses = lazyImport(() => import("../pages/admin/ManageCourses"));
@@ -258,6 +259,14 @@ const router = createBrowserRouter([
             element: (
               <RoleBasedRoute allowedRoles={["admin"]}>
                 <ManageBroadcasts />
+              </RoleBasedRoute>
+            ),
+          },
+          {
+            path: "social-links",
+            element: (
+              <RoleBasedRoute allowedRoles={["admin"]}>
+                <ManageSocialLinks />
               </RoleBasedRoute>
             ),
           },

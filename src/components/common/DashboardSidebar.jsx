@@ -1,7 +1,7 @@
 import { FaBookOpen, FaCertificate, FaBell, FaMoneyBillWave, FaChartBar, FaBullhorn, FaGraduationCap, FaSun, FaMoon } from "react-icons/fa";
 import { IoIosPerson } from "react-icons/io";
 import { IoDocumentsSharp } from "react-icons/io5";
-import { LuBookUser, LuShare2 } from "react-icons/lu";
+import { LuBookUser, LuShare2, LuLink } from "react-icons/lu";
 import { MdAddToPhotos, MdUpload } from "react-icons/md";
 import { PiChalkboardTeacherBold } from "react-icons/pi";
 import { useState } from "react";
@@ -60,6 +60,13 @@ export default function DashboardSidebar() {
           <NavLink to="/dashboard/broadcasts" className={linkStyle}>
             <LinkTile title="Broadcasts & Ads">
               <FaBullhorn />
+            </LinkTile>
+          </NavLink>
+        )}
+        {user?.role === "admin" && (
+          <NavLink to="/dashboard/social-links" className={linkStyle}>
+            <LinkTile title="Social Links">
+              <LuLink />
             </LinkTile>
           </NavLink>
         )}

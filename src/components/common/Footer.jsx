@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { Cookie } from "lucide-react";
 import logo from "../../assets/logo.png";
 import LanguageSwitcher from "./LanguageSwitcher";
+import FooterSocialLinks from "./FooterSocialLinks";
 import { openCookieSettings } from "../../utils/cookieConsent";
 
 export default function Footer() {
@@ -90,6 +91,8 @@ export default function Footer() {
           </div>
         </div>
       </div>
+
+      <FooterSocialLinks />
 
       <div className="mt-10 border-t border-zinc-800 pt-6 text-center text-gray-500 text-sm">
         © {new Date().getFullYear()} Creators Hub Academy. All rights reserved. — Skills Today • Success Tomorrow
