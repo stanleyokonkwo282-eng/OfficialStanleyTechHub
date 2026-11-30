@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { FaCheckCircle, FaEye, FaEyeSlash, FaLock, FaUser } from "react-icons/fa";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
@@ -11,6 +11,15 @@ import LoaderDotted from "../components/common/LoaderSpinner";
 import useAuth from "../hooks/useAuth";
 import useAxiosSecure from "../hooks/useAxiosSecure";
 import { canUse } from "../utils/cookieConsent";
+import { authReturnFromSearch, clearAuthReturnPath, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
+
+const rememberedEmail = () => {
+  try { return canUse("preferences") ? localStorage.getItem("chub_remember_email") || "" : ""; }
+  catch { return ""; }
+};
+const markJustLoggedIn = () => {
+  try { sessionStorage.setItem("chub_justLoggedIn", "true"); } catch { /* Storage is optional. */ }
+};
 
 const getFriendlyAuthError = (error) => {
   const code = error?.code || "";
@@ -73,6 +82,11 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const axiosSecure = useAxiosSecure();
+  const returnPath = safeAuthReturnPath(location.state?.from) || authReturnFromSearch(location.search) || readAuthReturnPath();
+
+  // onAuthStateChanged can finish before the login mutation's onSuccess. Use
+  // the preserved destination even in that case, then discard the fallback.
+  useEffect(() => { if (user) clearAuthReturnPath(); }, [user]);
 
   const {
     register,
@@ -81,8 +95,8 @@ export default function Login() {
     formState: { errors },
   } = useForm({
     defaultValues: {
-      email: canUse("preferences") ? localStorage.getItem("chub_remember_email") || "" : "",
-      rememberMe: canUse("preferences") ? Boolean(localStorage.getItem("chub_remember_email")) : false,
+      email: rememberedEmail(),
+      rememberMe: Boolean(rememberedEmail()),
     },
   });
   const [showPassword, setShowPassword] = useState(false);
@@ -97,7 +111,7 @@ export default function Login() {
       return userCredential.user;
     },
     onSuccess: async (firebaseUser, variables) => {
-      sessionStorage.setItem("chub_justLoggedIn", "true");
+      markJustLoggedIn();
       // “Remember me” — only persisted with preferences consent.
       try {
         if (!canUse("preferences")) {
@@ -133,11 +147,8 @@ export default function Login() {
       toast.success(`Welcome back, ${displayName}! 👋 Your dashboard is ready.`, {
         autoClose: 5000,
       });
-      if (location.state?.from) {
-        navigate(location.state.from, { state: location.state });
-      } else {
-        navigate("/dashboard", { state: location.state });
-      }
+      clearAuthReturnPath();
+      navigate(returnPath || "/dashboard", { state: location.state });
     },
     onError: (error) => {
       const message = getFriendlyAuthError(error);
@@ -148,6 +159,9 @@ export default function Login() {
 
   const googleLoginMutation = useMutation({
     mutationFn: async () => {
+      // A full-page Google redirect can discard router state. Store only a
+      // same-origin return path, and clear it if the attempt fails.
+      rememberAuthReturnPath(returnPath);
       // Popup-first (see AuthProvider): resolves in place for most users.
       // Returns a redirect promise only when popups are blocked — in that
       // case the page navigates away and onAuthStateChanged completes login.
@@ -158,14 +172,16 @@ export default function Login() {
       // Redirect fallback: page is about to navigate away — just inform.
       if (result && typeof result.catch === "function") return;
       if (result?.user) {
+        clearAuthReturnPath();
         toast.success(`Welcome${result.user.displayName ? `, ${result.user.displayName}` : ""}! 👋`);
-        navigate("/dashboard");
+        navigate(returnPath || "/dashboard");
         return;
       }
-      sessionStorage.setItem("chub_justLoggedIn", "true");
+      markJustLoggedIn();
       toast.info("Redirecting to Google sign-in…");
     },
     onError: (error) => {
+      clearAuthReturnPath();
       const message = getFriendlyAuthError(error);
       toast.error(message === getFriendlyAuthError({}) ? "Google login failed. Please try again." : message, { autoClose: 6000 });
       console.error("[Google login failed]", error?.code, error?.message, error);
@@ -176,6 +192,7 @@ export default function Login() {
   // double-tap can't silently kill the first email's link (each new
   // sendPasswordResetEmail invalidates ALL previous oobCodes).
   const [resetSent, setResetSent] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
   const handleForgotPassword = async () => {
     const rawEmail = getValues("email");
     const email = String(rawEmail || "").trim();
@@ -194,6 +211,7 @@ export default function Login() {
       } catch {
         /* storage unavailable — non-blocking */
       }
+      setResetEmail(email);
       setResetSent(true);
       toast.success("Password reset email sent! Open the NEWEST email and click its link ONCE within 1 hour. Each new request cancels older links.", { autoClose: 8000 });
     } catch (error) {
@@ -209,7 +227,7 @@ export default function Login() {
 
   if (isUserLoading) return <LoaderDotted />;
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) return <Navigate to={returnPath || "/"} replace />;
 
   return (
     <>
@@ -344,7 +362,7 @@ export default function Login() {
                   <div className="mt-3 flex items-start gap-2 rounded-xl border border-green-500/30 bg-green-500/10 px-3 py-2 text-sm text-green-200">
                     <FaCheckCircle className="mt-0.5 shrink-0" />
                     <span>
-                      Reset email sent to <strong>{localStorage.getItem("chub_reset_email") || "your inbox"}</strong>.
+                      Reset email sent to <strong>{resetEmail || "your inbox"}</strong>.
                       Open the <strong>newest</strong> email, click its link <strong>once</strong> within 1 hour.
                       Don't request again: each new email cancels the older links.
                     </span>

@@ -18,6 +18,17 @@ import { revokeCallPushForLogout } from "../utils/callPush";
 
 const AuthContext = createContext(null);
 
+const markJustLoggedIn = () => {
+  try { sessionStorage.setItem("chub_justLoggedIn", "true"); } catch { /* Optional session flag. */ }
+};
+const consumeJustLoggedIn = () => {
+  try {
+    const marked = sessionStorage.getItem("chub_justLoggedIn");
+    if (marked) sessionStorage.removeItem("chub_justLoggedIn");
+    return !!marked;
+  } catch { return false; }
+};
+
 const AuthProvider = ({ children }) => {
   const [isUserLoading, setIsUserLoading] = useState(true);
   const [user, setUser] = useState(null);
@@ -83,9 +94,7 @@ const AuthProvider = ({ children }) => {
           setUser(mergedUser);
 
           // Notify admin about user login (once per session)
-          const justLoggedIn = sessionStorage.getItem("chub_justLoggedIn");
-          if (justLoggedIn) {
-            sessionStorage.removeItem("chub_justLoggedIn");
+          if (consumeJustLoggedIn()) {
             try {
               await axios.post(
                 `${import.meta.env.VITE_BASE_URL}/notifications/user-login`,
@@ -156,7 +165,7 @@ const AuthProvider = ({ children }) => {
     try {
       const result = await signInWithPopup(auth, provider);
       if (result?.user?.email) {
-        sessionStorage.setItem("chub_justLoggedIn", "true");
+        markJustLoggedIn();
         await axios.post(`${import.meta.env.VITE_BASE_URL}/users`, {
           email: result.user.email,
           photoURL: result.user.photoURL,
@@ -177,7 +186,7 @@ const AuthProvider = ({ children }) => {
         code === "auth/operation-not-supported-in-this-environment" ||
         code === "auth/unauthorized-domain"
       ) {
-        sessionStorage.setItem("chub_justLoggedIn", "true");
+        markJustLoggedIn();
         return signInWithRedirect(auth, provider);
       }
       throw popupErr;
@@ -202,7 +211,8 @@ const AuthProvider = ({ children }) => {
       throw err;
     }
     const cooldownKey = `chub_reset_cooldown_${email}`;
-    const lastSent = Number(sessionStorage.getItem(cooldownKey) || 0);
+    let lastSent = 0;
+    try { lastSent = Number(sessionStorage.getItem(cooldownKey) || 0); } catch { /* Storage is optional. */ }
     const elapsed = Date.now() - lastSent;
     if (lastSent && elapsed < 60000) {
       const wait = Math.ceil((60000 - elapsed) / 1000);
@@ -283,17 +293,22 @@ const AuthProvider = ({ children }) => {
   }, []);
 
   const userLogout = useCallback(async () => {
+    const logoutUser = auth?.currentUser;
+    const logoutUid = logoutUser?.uid || null;
+    const sameAccount = () => !auth || (auth.currentUser?.uid || null) === logoutUid;
     // Stop media and signal the peer while this account can still authenticate.
     window.dispatchEvent(new Event("academy:signing-out"));
     // Revoke this browser's call-alert subscription before signing out, but
     // never let a sleeping backend or device block logout for more than 800ms.
     try {
       await Promise.race([
-        revokeCallPushForLogout(auth?.currentUser).catch(() => {}),
+        revokeCallPushForLogout(logoutUser, () => !!logoutUid && sameAccount()).catch(() => {}),
         new Promise((resolve) => setTimeout(resolve, 800)),
       ]);
     } catch { /* logout still proceeds */ }
-    // The admin event remains best-effort and must not delay logout.
+    // Another tab or sign-in may have changed Firebase users while cleanup was
+    // waiting. Never sign out or redirect that newer account on the old request.
+    if (!sameAccount()) return undefined;
     try {
       if (auth && hasFirebaseConfig) {
         await signOut(auth);
@@ -301,6 +316,7 @@ const AuthProvider = ({ children }) => {
     } catch (signOutErr) {
       console.error("Firebase signOut failed:", signOutErr.message);
     }
+    if (auth?.currentUser && auth.currentUser.uid !== logoutUid) return undefined;
 
     // Best-effort admin notification — FIRE-AND-FORGET. Never awaited, so it
     // can never delay logout; keepalive:true tells the browser not to cancel

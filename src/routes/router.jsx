@@ -14,6 +14,7 @@ import PrivateRoute from "./PrivateRoute";
 import RoleBasedRoute from "./RoleBasedRoute";
 import RouteErrorPage from "../pages/common/RouteErrorPage";
 import LazyPage from "../components/common/LazyPage";
+import { ChatForumRoute, RequireForum } from "../components/common/ForumGate";
 
 const lazyImport = (importFn) => {
   const Component = lazy(importFn);
@@ -60,11 +61,13 @@ const ExamPage = lazyImport(() => import("../pages/student/ExamPage"));
 const ManageExams = lazyImport(() => import("../pages/admin/ManageExams"));
 const Referrals = lazyImport(() => import("../pages/student/Referrals"));
 const StudentChatForum = lazyImport(() => import("../pages/student/StudentChatForum"));
+const ChatPlans = lazyImport(() => import("../pages/student/ChatPlans"));
 const StripeWrapper = lazyImport(() => import("../pages/student/StripeWrapper"));
 const AddCourse = lazyImport(() => import("../pages/teacher/AddCourse"));
 const CourseSummery = lazyImport(() => import("../pages/teacher/CourseSummery"));
 const TeacherPayout = lazyImport(() => import("../pages/teacher/TeacherPayout"));
 const TeacherSubscription = lazyImport(() => import("../pages/teacher/TeacherSubscription"));
+const TeacherSubscriptionReturn = lazyImport(() => import("../pages/teacher/TeacherSubscriptionReturn"));
 const PublicProfile = lazyImport(() => import("../pages/common/PublicProfile"));
 const ResetPassword = lazyImport(() => import("../pages/ResetPassword"));
 
@@ -152,10 +155,11 @@ const router = createBrowserRouter([
             path: "chat-forum",
             element: (
               <PrivateRoute>
-                <StudentChatForum />
+                <ChatForumRoute><StudentChatForum /></ChatForumRoute>
               </PrivateRoute>
             ),
           },
+          { path: "chat-plans", element: <PrivateRoute><ChatPlans /></PrivateRoute> },
           {
             path: "courses/add",
             element: (
@@ -253,7 +257,7 @@ const router = createBrowserRouter([
               </RoleBasedRoute>
             ),
           },
-          { path: "call-notifications", element: <CallNotifications /> },
+          { path: "call-notifications", element: <RequireForum><CallNotifications /></RequireForum> },
           {
             path: "broadcasts",
             element: (
@@ -302,6 +306,7 @@ const router = createBrowserRouter([
               </RoleBasedRoute>
             ),
           },
+          { path: "teacher/subscription/verify/:reference", element: <TeacherSubscriptionReturn /> },
           {
             path: "teacher/subscription",
             element: (

@@ -7,6 +7,7 @@ import useAuth from "../hooks/useAuth";
 import useAxiosSecure from "../hooks/useAxiosSecure";
 import NoticeBoard from "./common/NoticeBoard";
 import { useState, useEffect } from "react";
+import { useForumAccess } from "../providers/ForumAccessContext";
 
 const PLANS = {
   monthly: { label: "Monthly", price: 12500, originalPrice: 12500, discount: 0, period: "1 month", popular: false },
@@ -15,10 +16,14 @@ const PLANS = {
 };
 
 const BeTeacher = () => {
-  const { user, setUser } = useAuth();
+  const { user, setUser, reloadAuthUser } = useAuth();
+  const { refresh: refreshForumAccess } = useForumAccess();
   const axiosSecure = useAxiosSecure();
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [subscription, setSubscription] = useState(null);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(true);
+  const [subscriptionError, setSubscriptionError] = useState("");
+  const [checkAttempt, setCheckAttempt] = useState(0);
 
   const {
     register,
@@ -34,17 +39,20 @@ const BeTeacher = () => {
   });
 
   useEffect(() => {
+    let active = true;
     const fetchSubscription = async () => {
       if (!user?.email) return;
+      setSubscriptionLoading(true); setSubscriptionError("");
       try {
         const res = await axiosSecure.get("/subscriptions/my-subscription");
-        setSubscription(res.data?.subscription || null);
+        if (active) setSubscription(res.data?.subscription || null);
       } catch (err) {
-        console.error("Failed to fetch subscription:", err);
-      }
+        if (active) setSubscriptionError(err.response?.data?.message || "We couldn’t check your teacher access. Please retry before paying again.");
+      } finally { if (active) setSubscriptionLoading(false); }
     };
     fetchSubscription();
-  }, [user?.email, axiosSecure]);
+    return () => { active = false; };
+  }, [user?.email, axiosSecure, checkAttempt]);
 
   const saveProfileMutation = useMutation({
     mutationFn: async (data) => {
@@ -90,9 +98,14 @@ const BeTeacher = () => {
       });
       return res.data;
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       if (data?.authorizationUrl) {
         window.location.href = data.authorizationUrl;
+      } else if (data?.success && data?.qaBypass) {
+        setSubscription(data.subscription || null);
+        await reloadAuthUser?.();
+        await refreshForumAccess();
+        Swal.fire({ title: "Teacher access activated", text: data.message, icon: "success", background: "#18181b", color: "#fff", confirmButtonColor: "#facc15" });
       } else {
         Swal.fire({
           title: "Payment initialization failed",
@@ -129,12 +142,13 @@ const BeTeacher = () => {
     subscribeMutation.mutate(plan);
   };
 
-  if (!user) return <LoaderDotted />;
+  if (!user || subscriptionLoading) return <LoaderDotted />;
+  if (subscriptionError) return <div className="min-h-[50vh] bg-black p-8 text-white"><div className="mx-auto max-w-xl"><p role="alert">{subscriptionError}</p><button type="button" onClick={() => setCheckAttempt((n) => n + 1)} className="mt-4 rounded-lg bg-yellow-400 px-4 py-2 font-bold text-black">Retry</button></div></div>;
 
   const isApprovedTeacher = user?.status === "approved" && user?.role === "teacher";
   const isPendingTeacher = user?.status === "pending" && user?.role === "teacher";
-  const hasActiveSubscription = subscription?.status === "active";
-  const showPlans = !hasActiveSubscription && !isApprovedTeacher;
+  const hasActiveSubscription = subscription?.status === "active" && !!subscription?.endDate && new Date(subscription.endDate).getTime() > Date.now();
+  const showPlans = !hasActiveSubscription;
 
   return (
     <>
@@ -150,7 +164,7 @@ const BeTeacher = () => {
           </h2>
 
           {/* Already approved teacher */}
-          {isApprovedTeacher && (
+          {isApprovedTeacher && hasActiveSubscription && (
             <div className="bg-zinc-950 border border-green-700 rounded-2xl p-8 text-center">
               <div className="text-5xl mb-4">🎓</div>
               <h3 className="text-2xl font-bold text-white mb-2">You are already a teacher!</h3>
@@ -173,6 +187,8 @@ const BeTeacher = () => {
           {user?.status === "rejected" && user?.role === "teacher" && (
             <NoticeBoard title="Your teacher request has been rejected. Please contact support." type="error" />
           )}
+
+          {isApprovedTeacher && !hasActiveSubscription && <NoticeBoard title="Your teacher access is not active. Choose a plan below to renew." type="warning" />}
 
           {/* Teacher Profile Form + Plans */}
           {showPlans && (

@@ -1,4 +1,4 @@
-import { FaBookOpen, FaCertificate, FaBell, FaMoneyBillWave, FaChartBar, FaBullhorn, FaGraduationCap, FaSun, FaMoon } from "react-icons/fa";
+import { FaBookOpen, FaCertificate, FaBell, FaMoneyBillWave, FaChartBar, FaBullhorn, FaGraduationCap, FaSun, FaMoon, FaLock } from "react-icons/fa";
 import { IoIosPerson } from "react-icons/io";
 import { IoDocumentsSharp } from "react-icons/io5";
 import { LuBookUser, LuShare2, LuLink } from "react-icons/lu";
@@ -9,9 +9,11 @@ import { NavLink } from "react-router";
 import { FaBars } from "react-icons/fa";
 import useAuth from "../../hooks/useAuth";
 import { useTheme } from "../../context/ThemeContext";
+import { useForumAccess } from "../../providers/ForumAccessContext";
 
 export default function DashboardSidebar() {
   const { user } = useAuth();
+  const { access } = useForumAccess();
   const { theme, toggleTheme } = useTheme();
   // Full-parity mobile drawer: on phones the sidebar column is hidden, so the
   // SAME links are exposed through a floating hamburger + slide-in drawer.
@@ -131,7 +133,7 @@ export default function DashboardSidebar() {
         )}
         {user && (
           <NavLink to="/dashboard/chat-forum" className={linkStyle}>
-            <LinkTile title="Chat Forum">
+            <LinkTile title={<>Chat Forum {access?.allowed === false && <FaLock aria-label="Locked" className="ml-1 inline h-3 w-3 text-amber-400" />}</>}>
               <FaBookOpen />
             </LinkTile>
           </NavLink>

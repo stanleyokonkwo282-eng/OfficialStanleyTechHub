@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import useAuth from "../../hooks/useAuth";
 import { useCalling } from "../../providers/ForumCallingContext";
 import { isSoundEnabled, setSoundEnabled, subscribeSoundEnabled } from "../../utils/sound";
 import { canUse, onConsentChange, openCookieSettings } from "../../utils/cookieConsent";
+import { CHAT_PACKS } from "../../data/chatPacks";
 
 /* Academy Messenger — premium member-to-member chat.
  * The camera check is local and free; real two-way calls are free too.
@@ -19,42 +20,6 @@ const QUICK_OPENERS = [
   "Hello! Ready for tomorrow's class?",
   "Can we go over question 3 together?",
   "Proofreading my assignment intro — got 5 minutes?",
-];
-
-const TOP_UP_TIERS = [
-  {
-    id: "starter",
-    name: "Starter Pack",
-    points: 200,
-    price: "₦1,000",
-    perPoint: "₦5.00 / point",
-    perk: "Up to 200 texts or 40 voice notes",
-    accent: "from-zinc-700 to-zinc-800",
-    ring: "border-white/10",
-    tag: null,
-  },
-  {
-    id: "pro",
-    name: "Pro Community Pack",
-    points: 600,
-    price: "₦2,500",
-    perPoint: "₦4.17 / point",
-    perk: "≈600 texts or 120 voice notes · best value for daily chatters",
-    accent: "from-amber-500 to-amber-600",
-    ring: "border-amber-500/50",
-    tag: "BETTER VALUE",
-  },
-  {
-    id: "elite",
-    name: "Elite Networker Pack",
-    points: 1500,
-    price: "₦5,000",
-    perPoint: "₦3.33 / point",
-    perk: "≈1,500 texts or 300 voice notes · mentors & power users",
-    accent: "from-purple-600 to-purple-800",
-    ring: "border-purple-500/40",
-    tag: "BEST RATE",
-  },
 ];
 
 const fmtTime = (iso) => {
@@ -143,7 +108,6 @@ const WaveformIcon = ({ bars = 4, tone = "text-amber-500" }) => (
 export default function StudentChatForum() {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
-  const [searchParams, setSearchParams] = useSearchParams();
 
   const [serverUserId, setServerUserId] = useState(null);
   const myId = serverUserId || user?._id || user?.uid || user?.id;
@@ -195,7 +159,6 @@ export default function StudentChatForum() {
   const sendingRef = useRef(false);
   const messageActionBusyRef = useRef(false);
   const messageRevisionRef = useRef(0);
-  const verifiedReferenceRef = useRef(null);
   const deleteDialogRef = useRef(null);
   const deleteCancelRef = useRef(null);
   const editFormRef = useRef(null);
@@ -358,41 +321,6 @@ export default function StudentChatForum() {
     if (editor.bottom > viewport.bottom - 8) container.scrollTop += editor.bottom - viewport.bottom + 8;
     else if (editor.top < viewport.top + 8) container.scrollTop -= viewport.top - editor.top + 8;
   }, [editingMessage?.id, editingMessage?.conflicted, messages, showMobileInbox]);
-
-  /* Verify a Paystack return once per reference, including in React StrictMode. */
-  useEffect(() => {
-    if (searchParams.get("topup") !== "success") return;
-    const reference = searchParams.get("reference") || searchParams.get("trxref");
-    if (!reference) {
-      setErrorMessage("Payment reference is missing. If you were charged, contact support before paying again.");
-      return;
-    }
-    if (verifiedReferenceRef.current === reference) return;
-    verifiedReferenceRef.current = reference;
-    const verifyTopup = async () => {
-      setTopupLoading(true);
-      try {
-        const res = await axiosSecure.get(`/forum/topup/verify/${encodeURIComponent(reference)}`);
-        if (res.data?.success === false) throw new Error(res.data?.message || "Could not verify payment.");
-        if (!mountedRef.current) return;
-        messageRevisionRef.current += 1;
-        if (res.data?.newBalance !== undefined) setPoints(res.data.newBalance);
-        setSuccessMessage(res.data?.message || "Chat points added successfully.");
-        setSearchParams((previous) => {
-          const next = new URLSearchParams(previous);
-          next.delete("topup");
-          next.delete("reference");
-          next.delete("trxref");
-          return next;
-        }, { replace: true });
-      } catch (err) {
-        if (mountedRef.current) setErrorMessage(err.response?.data?.error || err.response?.data?.message || "Payment could not be verified. If you were charged, contact support before paying again.");
-      } finally {
-        if (mountedRef.current) setTopupLoading(false);
-      }
-    };
-    verifyTopup();
-  }, [searchParams, setSearchParams, axiosSecure]);
 
   /* Ignore stale search responses when the user types or changes filters quickly. */
   useEffect(() => {
@@ -1447,7 +1375,7 @@ export default function StudentChatForum() {
               </div>
             )}
             <div className="space-y-2.5 mt-5">
-              {TOP_UP_TIERS.map((tier) => (
+              {CHAT_PACKS.map((tier) => (
                 <button
                   key={tier.id}
                   onClick={() => !topupLoading && handleTopup(tier.id)}

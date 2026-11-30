@@ -32,7 +32,7 @@ const connectionStatus = (pc) => {
 // Encrypted media is exchanged between the two browsers, directly or through
 // a relay. The authenticated API carries only short-lived signaling. Calls
 // cost zero points.
-export default function useForumCalling(axiosSecure, onError, onNotice) {
+export default function useForumCalling(axiosSecure, onError, onNotice, enabled = true, identity = "") {
   const [call, setCall] = useState(null);
   const [incoming, setIncoming] = useState(null);
   const [micOn, setMicOn] = useState(true);
@@ -69,7 +69,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       // a call accepted elsewhere. If our in-flight answer later succeeds, the
       // closed-session branch in accept() ends it explicitly.
       const action = session.direction === "incoming" && !session.acceptedConfirmed ? "decline" : "end";
-      axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/${action}`, {}).catch(() => {});
+      axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/${action}`, {}, { skipAuthRedirect: true }).catch(() => {});
     }
     if (mountedRef.current) {
       setCall(null);
@@ -81,16 +81,28 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
   }, [axiosSecure, onError, onNotice]);
 
   useEffect(() => {
+    // The calling engine stays mounted so changes in access do not remount
+    // unrelated pages (including a payment return), but its session is always
+    // closed and cleared when the identity or entitlement changes.
     mountedRef.current = true;
+    incomingRef.current = null;
+    setIncoming(null);
+    setCall(null);
+    setMicOn(true);
+    setCameraOn(true);
     return () => {
       mountedRef.current = false;
+      const invitation = incomingRef.current;
+      incomingRef.current = null;
+      if (invitation?.id) axiosSecure.post(`/forum/calls/${encodeURIComponent(invitation.id)}/decline`, {}, { skipAuthRedirect: true }).catch(() => {});
       if (sessionRef.current) finish(sessionRef.current);
     };
-  }, [finish]);
+  }, [axiosSecure, finish, enabled, identity]);
 
   // The calling provider lives above routes: any signed-in page can receive an
   // invitation. Opening it never turns on a microphone or camera.
   useEffect(() => {
+    if (!enabled) return undefined;
     let cancelled = false;
     let loading = false;
     const pollIncoming = async () => {
@@ -116,7 +128,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       document.removeEventListener("visibilitychange", onVisible);
       navigator.serviceWorker?.removeEventListener("message", onPush);
     };
-  }, [axiosSecure]);
+  }, [axiosSecure, enabled, identity]);
 
   // A network outage must not leave an expired invitation ringing forever.
   useEffect(() => {
@@ -265,7 +277,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
   }), []);
 
   const start = useCallback(async (peer, callType) => {
-    if (busyRef.current || sessionRef.current || !peer?._id || !["audio", "video"].includes(callType)) return;
+    if (!enabled || busyRef.current || sessionRef.current || !peer?._id || !["audio", "video"].includes(callType)) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || !globalThis.crypto?.getRandomValues) {
       onError("Calling is not supported in this browser. Try a current browser over HTTPS.");
       return;
@@ -292,7 +304,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       session.invitationRequested = true;
       const response = await axiosSecure.post("/forum/calls", { id: session.id, receiverId: peer._id, callType, offer: pc.localDescription.sdp });
       if (session.closed) {
-        axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/end`, {}).catch(() => {});
+        axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/end`, {}, { skipAuthRedirect: true }).catch(() => {});
         return;
       }
       if (!["ringing", "accepted"].includes(response.data?.call?.status)) throw new Error("Invitation is no longer active");
@@ -307,11 +319,11 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
         finish(session, { error: denied ? "Camera or microphone permission was denied. Allow access to place a call." : getError(err, "Could not start the call. Please try again.") });
       }
     }
-  }, [axiosSecure, createSession, finish, flushCandidates, onError, pollCall, preparePeer, updateCall]);
+  }, [axiosSecure, createSession, finish, flushCandidates, onError, pollCall, preparePeer, updateCall, enabled]);
 
   const accept = useCallback(async () => {
     const invitation = incomingRef.current;
-    if (!invitation || busyRef.current || sessionRef.current) return;
+    if (!enabled || !invitation || busyRef.current || sessionRef.current) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined" || !globalThis.crypto?.getRandomValues) {
       onError("Calling is not supported in this browser. Try a current browser over HTTPS.");
       return;
@@ -341,7 +353,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
       await axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/accept`, { answer: pc.localDescription.sdp });
       session.acceptedConfirmed = true;
       if (session.closed) {
-        axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/end`, {}).catch(() => {});
+        axiosSecure.post(`/forum/calls/${encodeURIComponent(session.id)}/end`, {}, { skipAuthRedirect: true }).catch(() => {});
         return;
       }
       session.serverReady = true;
@@ -355,7 +367,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
         finish(session, { error: denied ? "Camera or microphone permission was denied. Allow access to answer a call." : getError(err, "Could not answer the call. Please try again.") });
       }
     }
-  }, [applyCandidates, axiosSecure, createSession, finish, flushCandidates, onError, pollCall, preparePeer, updateCall]);
+  }, [applyCandidates, axiosSecure, createSession, finish, flushCandidates, onError, pollCall, preparePeer, updateCall, enabled]);
 
   const decline = useCallback(async () => {
     const invitation = incomingRef.current;
@@ -363,7 +375,7 @@ export default function useForumCalling(axiosSecure, onError, onNotice) {
     incomingRef.current = null;
     setIncoming(null);
     busyRef.current = true;
-    try { await axiosSecure.post(`/forum/calls/${encodeURIComponent(invitation.id)}/decline`, {}); }
+    try { await axiosSecure.post(`/forum/calls/${encodeURIComponent(invitation.id)}/decline`, {}, { skipAuthRedirect: true }); }
     catch { if (mountedRef.current) onError("Could not decline the invitation. It will expire shortly."); }
     finally { busyRef.current = false; }
   }, [axiosSecure, onError]);

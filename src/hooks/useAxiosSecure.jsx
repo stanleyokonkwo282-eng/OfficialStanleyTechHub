@@ -38,6 +38,13 @@ axiosSecure.interceptors.response.use(
     }
 
     if (status === 403) {
+      const code = error?.response?.data?.code;
+      if (code === "FORUM_ACCESS_REQUIRED") {
+        window.dispatchEvent(new Event("academy:forum-access-changed"));
+        return Promise.reject(error);
+      }
+      // A locked recipient is not an authorization failure for the sender.
+      if (code === "FORUM_RECIPIENT_LOCKED") return Promise.reject(error);
       if (!originalRequest?.skipAuthRedirect) window.location.href = "/unauthorized";
       return Promise.reject(error);
     }
@@ -71,6 +78,9 @@ axiosSecure.interceptors.response.use(
       // If authentication changed during the refresh attempt, leave the new
       // session alone instead of signing it out for an old request's failure.
       if (auth && (auth.currentUser?.uid || null) !== originalRequest._requestAuthUid) return Promise.reject(error);
+      // Payment-return and recovery screens must keep their reference visible
+      // even if the session is temporarily unavailable.
+      if (originalRequest.skipAuthRedirect) return Promise.reject(error);
       // Refresh failed, or there's genuinely no user — real logout.
       // Guard `auth` (it is null when VITE_FIREBASE_* env vars are missing).
       if (auth) {

@@ -21,7 +21,7 @@ export default function Navbar() {
     unreadCount,
     markAsRead,
     markAllAsRead,
-    pushEnabled, pushBusy, pushError, enablePush, disablePush,
+    pushEnabled, pushBusy, pushError, enablePush, disablePush, chatAccessAllowed,
   } = useContext(NotificationContext);
   const { theme, toggleTheme } = useTheme();
   const { scrollY } = useScroll();
@@ -251,6 +251,7 @@ export default function Navbar() {
             pushError={pushError}
             enablePush={enablePush}
             disablePush={disablePush}
+            chatAccessAllowed={chatAccessAllowed}
           />
         </div>
       </div>
@@ -258,7 +259,7 @@ export default function Navbar() {
   );
 }
 
-const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCount, setShowDropdown, showDropdown, dropdownRef, markAsRead, markAllAsRead, pushEnabled, pushBusy, pushError, enablePush, disablePush }) => {
+const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCount, setShowDropdown, showDropdown, dropdownRef, markAsRead, markAllAsRead, pushEnabled, pushBusy, pushError, enablePush, disablePush, chatAccessAllowed }) => {
   if (isUserLoading)
     return <span className="loading loading-spinner loading-lg text-yellow-400"></span>;
 
@@ -357,17 +358,19 @@ const UserData = ({ user, isUserLoading, logoutMutation, notifications, unreadCo
                   );
                 })
               )}
-              <Link to="/dashboard/call-notifications" className="block p-3 text-center text-yellow-400 hover:bg-zinc-800 text-sm font-medium" onClick={() => setShowDropdown(false)}>
+              {chatAccessAllowed ? <Link to="/dashboard/call-notifications" className="block p-3 text-center text-yellow-400 hover:bg-zinc-800 text-sm font-medium" onClick={() => setShowDropdown(false)}>
                 View all call notifications
-              </Link>
+              </Link> : <Link to="/dashboard/chat-forum" className="block p-3 text-center text-yellow-400 hover:bg-zinc-800 text-sm font-medium" onClick={() => setShowDropdown(false)}>
+                View Chat Forum access
+              </Link>}
               {user.role === "admin" && <Link to="/dashboard/notifications" className="block p-2 text-center text-gray-300 hover:bg-zinc-800 text-xs" onClick={() => setShowDropdown(false)}>View admin activity</Link>}
-              <div className="p-3 border-t border-zinc-800">
+              {chatAccessAllowed && <div className="p-3 border-t border-zinc-800">
                 <button type="button" onClick={pushEnabled ? disablePush : enablePush} disabled={pushBusy} className="w-full rounded-lg border border-amber-500/40 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/10 disabled:opacity-50">
                   {pushBusy ? "Updating call alerts…" : pushEnabled ? "Turn off call alerts on this device" : "Enable closed-site call alerts"}
                 </button>
                 <p className="mt-2 text-[10px] leading-relaxed text-gray-400">Requires permission and background support. Closed-site alerts use your device’s notification sound; custom ringtones play while Academy is open. Open an alert to answer. On iPhone/iPad, add the site to your Home Screen first.</p>
                 {pushError && <p role="alert" className="mt-2 text-xs text-rose-300">{pushError}</p>}
-              </div>
+              </div>}
             </div>
           )}
         </div>

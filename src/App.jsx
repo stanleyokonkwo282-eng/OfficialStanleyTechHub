@@ -12,23 +12,26 @@ import ErrorBoundary from "./components/common/ErrorBoundary";
 import { AuthProvider } from "./providers/AuthProvider";
 import { NotificationProvider } from "./providers/NotificationContext";
 import { ForumCallingProvider } from "./providers/ForumCallingContext";
+import { ForumAccessProvider } from "./providers/ForumAccessContext";
 
 function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <NotificationProvider>
-          <ForumCallingProvider>
-            <Navbar />
-            <Outlet />
-            <Footer />
-            <ToastContainer position="top-right" autoClose={3000} />
-            <GoToTopButton />
-            <CookieConsent />
-            {/* Hidden host for the Google Translate widget (driven by LanguageSwitcher). */}
-            <div id="chub-google-translate" aria-hidden="true" style={{ display: "none" }} />
-          </ForumCallingProvider>
-        </NotificationProvider>
+        <ForumAccessProvider>
+          <NotificationProvider>
+            <ForumCallingProvider>
+              <Navbar />
+              <Outlet />
+              <Footer />
+              <ToastContainer position="top-right" autoClose={3000} />
+              <GoToTopButton />
+              <CookieConsent />
+              {/* Hidden host for the Google Translate widget (driven by LanguageSwitcher). */}
+              <div id="chub-google-translate" aria-hidden="true" style={{ display: "none" }} />
+            </ForumCallingProvider>
+          </NotificationProvider>
+        </ForumAccessProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

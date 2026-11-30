@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router";
 import LoaderDotted from "../components/common/LoaderDotted";
 import useAuth from "../hooks/useAuth";
+import { authReturnSearch } from "../utils/authReturn";
 
 export default function PrivateRoute({ children }) {
   const { user, isUserLoading } = useAuth();
@@ -13,8 +14,8 @@ export default function PrivateRoute({ children }) {
     children
   ) : (
     <Navigate
-      to="/login"
-      state={{ from: location.pathname, ...location.state }}
+      to={{ pathname: "/login", search: authReturnSearch(`${location.pathname}${location.search}${location.hash}`) }}
+      state={{ ...location.state, from: `${location.pathname}${location.search}${location.hash}` }}
     />
   );
 }

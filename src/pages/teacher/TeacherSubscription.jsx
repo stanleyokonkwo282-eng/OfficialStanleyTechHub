@@ -10,8 +10,8 @@ export default function TeacherSubscription() {
   const axiosSecure = useAxiosSecure();
   const [renewing, setRenewing] = useState(false);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["my-subscription"],
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["my-subscription", user?.email],
     queryFn: async () => {
       const res = await axiosSecure.get("/subscriptions/my-subscription");
       return res.data;
@@ -20,6 +20,7 @@ export default function TeacherSubscription() {
   });
 
   if (isLoading) return <LoaderSpinner />;
+  if (isError) return <div className="min-h-[50vh] bg-black p-8 text-white"><p role="alert">We couldn’t check your teacher subscription. Please retry before paying again.</p><button type="button" onClick={() => refetch()} className="mt-4 rounded-lg bg-yellow-400 px-4 py-2 font-bold text-black">Retry</button></div>;
 
   const subscription = data?.subscription || null;
   const userSub = data?.user?.subscription || {};
@@ -37,7 +38,9 @@ export default function TeacherSubscription() {
     }
   };
 
-  const planDetails = getPlanDetails(subscription?.plan || userSub?.plan);
+  const isActive = subscription?.status === "active" && !!subscription?.endDate && new Date(subscription.endDate).getTime() > Date.now();
+  const isFreeGrant = subscription?.amount === 0 && String(subscription?.paystackReference || "").startsWith("ADMIN-FREE-");
+  const planDetails = isFreeGrant ? { label: "Admin-granted access", price: "₦0", period: "" } : getPlanDetails(subscription?.plan || userSub?.plan);
 
   const handleRenew = async () => {
     try {
@@ -65,7 +68,7 @@ export default function TeacherSubscription() {
         <div className="max-w-3xl mx-auto">
           <h2 className="text-3xl font-bold text-white mb-8">My Subscription</h2>
 
-          {subscription?.status === "active" ? (
+          {isActive ? (
             <div className="bg-zinc-950 border border-green-700 rounded-2xl p-8">
               <div className="flex items-center gap-3 mb-6">
                 <span className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></span>
@@ -104,7 +107,7 @@ export default function TeacherSubscription() {
                   Your subscription gives you full access to the teacher platform including course creation, student management, and earnings.
                 </p>
                 <p className="text-emerald-400 text-sm font-semibold mb-4">
-                  ✓ Unlimited chat, voice notes &amp; video calls included — no separate point top-up needed. Renews {subscription.nextBillingDate ? new Date(subscription.nextBillingDate).toLocaleDateString() : subscription.endDate ? new Date(subscription.endDate).toLocaleDateString() : "monthly"}.
+                  ✓ Unlimited chat and voice notes included, with free voice and video calls — no separate chat pack needed. Access is valid through {new Date(subscription.endDate).toLocaleDateString()}.
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <a

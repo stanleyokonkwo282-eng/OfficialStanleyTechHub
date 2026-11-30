@@ -11,14 +11,16 @@ export default function DashBoard() {
 
   useEffect(() => {
     if (user) {
-      const justLoggedIn = sessionStorage.getItem("chub_justLoggedIn");
-      if (justLoggedIn === "true") {
-        toast.success(
-          `Welcome, ${user.displayName || "Stanley"}! 🎉 Your dashboard is ready. Welcome to your personalized learning center.`,
-          { autoClose: 6000 }
-        );
-        sessionStorage.removeItem("chub_justLoggedIn");
-      }
+      try {
+        const justLoggedIn = sessionStorage.getItem("chub_justLoggedIn");
+        if (justLoggedIn === "true") {
+          toast.success(
+            `Welcome, ${user.displayName || "Stanley"}! 🎉 Your dashboard is ready. Welcome to your personalized learning center.`,
+            { autoClose: 6000 }
+          );
+          sessionStorage.removeItem("chub_justLoggedIn");
+        }
+      } catch { /* A blocked optional session flag must not break the dashboard. */ }
     }
   }, [user]);
 
