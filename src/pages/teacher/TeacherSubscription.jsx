@@ -24,6 +24,7 @@ export default function TeacherSubscription() {
   if (isError) return <div className="min-h-[50vh] bg-black p-8 text-white"><p role="alert">We couldn’t check your teacher subscription. Please retry before paying again.</p><button type="button" onClick={() => refetch()} className="mt-4 rounded-lg bg-yellow-400 px-4 py-2 font-bold text-black">Retry</button></div>;
 
   const subscription = data?.subscription || null;
+  const pendingReference = data?.pendingVerificationReference || "";
   const userSub = data?.user?.subscription || {};
 
   const getPlanDetails = (plan) => {
@@ -73,6 +74,12 @@ export default function TeacherSubscription() {
         <div className="max-w-3xl mx-auto">
           <h2 className="text-3xl font-bold text-white mb-8">My Subscription</h2>
 
+          {pendingReference && <div role="alert" className="mb-6 rounded-xl border border-amber-600 bg-amber-950/40 p-5 text-amber-100">
+            <p>A previous subscription payment needs verification or support review. Please do not pay again.</p>
+            <a className="mt-3 inline-block font-bold underline" href={`/dashboard/teacher/subscription/verify/${encodeURIComponent(pendingReference)}`}>Retry previous verification</a>
+            <a className="ml-4 underline" href="/contact">Contact support</a>
+          </div>}
+
           {isActive ? (
             <div className="bg-zinc-950 border border-green-700 rounded-2xl p-8">
               <div className="flex items-center gap-3 mb-6">
@@ -121,13 +128,9 @@ export default function TeacherSubscription() {
                   >
                     Go to Teacher Dashboard
                   </a>
-                  {!isFreeGrant && <button
-                    onClick={handleRenew}
-                    disabled={renewing}
-                    className="inline-block bg-zinc-800 text-white px-6 py-3 rounded-lg font-bold hover:bg-zinc-700 transition disabled:opacity-50"
-                  >
-                    {renewing ? "Starting renewal…" : "Renew Subscription"}
-                  </button>}
+                  {!isFreeGrant && <p className="w-full text-sm text-zinc-400">
+                    Automatic billing is not enabled. Return here to renew manually after this subscription expires.
+                  </p>}
                 </div>
               </div>
             </div>
@@ -136,14 +139,18 @@ export default function TeacherSubscription() {
               <div className="text-5xl mb-4">📋</div>
               <h3 className="text-2xl font-bold text-white mb-2">{needsReview ? "Teacher access needs review" : "No Active Subscription"}</h3>
               <p className="text-gray-400 mb-6">
-                {needsReview ? "Please contact the administrator before paying again." : "If an administrator approved you as a teacher, ask them to restore your free access before paying. Otherwise, choose a subscription to access the teacher platform."}
+                {pendingReference ? "Retry the previous verification above or contact support before making another payment." : needsReview ? "Please contact the administrator before paying again." : "If an administrator approved you as a teacher, ask them to restore your free access before paying. Otherwise, renew or choose a subscription to access the teacher platform."}
               </p>
-              <a
+              {!needsReview && !pendingReference && subscription?.plan && <button
+                type="button" onClick={handleRenew} disabled={renewing}
+                className="mr-3 inline-block rounded-lg bg-yellow-400 px-6 py-3 font-bold text-black transition hover:bg-yellow-500 disabled:opacity-50"
+              >{renewing ? "Starting renewal…" : "Renew previous plan"}</button>}
+              {!pendingReference && <a
                 href={needsReview ? "/contact" : "/become-teacher"}
                 className="inline-block bg-yellow-400 text-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-500 transition"
               >
                 {needsReview ? "Contact support" : "Choose a Plan"}
-              </a>
+              </a>}
             </div>
           )}
         </div>

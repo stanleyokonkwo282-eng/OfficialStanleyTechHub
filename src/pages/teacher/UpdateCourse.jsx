@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import handleUpload from "../../utils/ImageUploadApi";
 import { uploadPdf } from "../../utils/PdfUploadApi";
+import { fileOnlyMutation } from "../../utils/mutationAdapters";
 
 const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
   const axiosSecure = useAxiosSecure();
@@ -13,6 +14,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
   const [videoUrl, setVideoUrl] = useState(course?.resourceVideoUrl || course?.videoUrl || "");
   const [pdfFile, setPdfFile] = useState(null);
   const [htmlFile, setHtmlFile] = useState(null);
+  const [isHtmlUploading, setIsHtmlUploading] = useState(false);
   const [htmlUrl, setHtmlUrl] = useState(course?.resourceHtmlUrl || "");
   const [contentType, setContentType] = useState("video");
   const {
@@ -32,7 +34,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
       setPdfFile(null);
       setHtmlFile(null);
       // Auto-detect content type from existing course
-      if (course.hasHtml || course.resourceHtmlUrl) {
+      if (course.hasHtml || course.resourceHtmlUrl || course.resourceHtmlContent) {
         setContentType("html");
       } else if (course.hasPdf || course.resourcePdfUrl) {
         setContentType("pdf");
@@ -42,8 +44,10 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
     }
   }, [course]);
 
+  // React Query supplies a context as its second argument; don't pass that
+  // context as handleUpload's optional explicit Firebase user.
   const uploadImageMutation = useMutation({
-    mutationFn: handleUpload,
+    mutationFn: fileOnlyMutation(handleUpload),
   });
 
   const uploadPdfMutation = useMutation({
@@ -52,10 +56,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
 
   const updateCourseMutation = useMutation({
     mutationFn: async (updatedCourse) => {
-      const res = await axiosSecure.patch(
-        `${import.meta.env.VITE_BASE_URL}/courses/${course._id}`,
-        updatedCourse
-      );
+      const res = await axiosSecure.patch(`/courses/${course._id}`, updatedCourse);
       return res.data;
     },
     onSuccess: () => {
@@ -80,7 +81,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
         }
 
         let resourcePdfUrl = course.resourcePdfUrl || "";
-        let resourceHtmlUrl = course.resourceHtmlUrl || "";
+        let resourceHtmlUrl = htmlUrl.trim();
 
         // Handle PDF upload
         if (pdfFile) {
@@ -100,6 +101,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
             return;
           }
           try {
+            setIsHtmlUploading(true);
             const formData = new FormData();
             formData.append("html", htmlFile);
             const response = await axiosSecure.post("/upload/html", formData, {
@@ -117,6 +119,8 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
                 (htmlErr?.response?.data?.message || htmlErr?.message || htmlErr)
             );
             return;
+          } finally {
+            setIsHtmlUploading(false);
           }
         }
 
@@ -124,7 +128,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
         const payload = {
           ...updateData,
           image: imageUrl,
-          price: Number(updateData.price) || 5000,
+          price: Number(updateData.price),
         };
 
         if (contentType === "video") {
@@ -144,7 +148,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
         } else if (contentType === "html") {
           payload.hasVideo = false;
           payload.hasPdf = false;
-          payload.hasHtml = Boolean(htmlFile || resourceHtmlUrl || htmlContent);
+          payload.hasHtml = Boolean(htmlFile || resourceHtmlUrl || htmlContent || course?.resourceHtmlContent);
           payload.resourceVideoUrl = "";
           payload.resourcePdfUrl = "";
           payload.resourceHtmlUrl = resourceHtmlUrl;
@@ -221,7 +225,7 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
                 step="1"
                 {...register("price", { required: true })}
                 className="w-full input input-bordered bg-zinc-800/50 border-zinc-700 text-white focus:border-indigo-500"
-                defaultValue={course.price || 5000}
+                defaultValue={course.price ?? 5000}
               />
               {errors.price && (
                 <span className="text-red-400 text-sm">Price is required</span>
@@ -344,9 +348,9 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
           <button
             type="submit"
             className="w-full px-6 py-4 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white font-bold rounded-xl transition-all duration-300 transform hover:scale-[1.02] shadow-lg shadow-indigo-900/50 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={uploadImageMutation.isPending || uploadPdfMutation.isPending || updateCourseMutation.isPending}
+            disabled={uploadImageMutation.isPending || uploadPdfMutation.isPending || isHtmlUploading || updateCourseMutation.isPending}
           >
-            {uploadImageMutation.isPending || uploadPdfMutation.isPending || updateCourseMutation.isPending ? (
+            {uploadImageMutation.isPending || uploadPdfMutation.isPending || isHtmlUploading || updateCourseMutation.isPending ? (
               <span className="flex items-center gap-2">
                 <span className="animate-spin rounded-full h-5 w-5 border-2 border-white border-t-transparent"></span>
                 Updating...

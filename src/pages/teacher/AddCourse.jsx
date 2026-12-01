@@ -7,6 +7,7 @@ import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import handleUpload from "../../utils/ImageUploadApi";
 import { uploadPdf } from "../../utils/PdfUploadApi";
+import { fileOnlyMutation } from "../../utils/mutationAdapters";
 
 export default function AddCourse() {
   const { user } = useAuth();
@@ -27,8 +28,10 @@ export default function AddCourse() {
   const axiosSecure = useAxiosSecure();
   const selectedCategory = watch("category");
 
+  // React Query supplies a context as its second argument; don't pass that
+  // context as handleUpload's optional explicit Firebase user.
   const uploadImageMutation = useMutation({
-    mutationFn: handleUpload,
+    mutationFn: fileOnlyMutation(handleUpload),
   });
 
   const uploadPdfMutation = useMutation({
@@ -75,7 +78,7 @@ export default function AddCourse() {
         }
         const coursePayload = {
           ...data,
-          price: Number(data.price) || 5000,
+          price: Number(data.price),
           contentType: "video",
           hasVideo: true,
           hasPdf: false,

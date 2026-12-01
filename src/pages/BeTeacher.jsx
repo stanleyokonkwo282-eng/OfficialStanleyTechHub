@@ -23,6 +23,7 @@ const BeTeacher = () => {
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [subscription, setSubscription] = useState(null);
   const [teacherAccess, setTeacherAccess] = useState(null);
+  const [pendingReference, setPendingReference] = useState("");
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
   const [subscriptionError, setSubscriptionError] = useState("");
   const [checkAttempt, setCheckAttempt] = useState(0);
@@ -50,6 +51,7 @@ const BeTeacher = () => {
         if (active) {
           setSubscription(res.data?.subscription || null);
           setTeacherAccess(res.data?.teacherAccess || null);
+          setPendingReference(res.data?.pendingVerificationReference || "");
         }
       } catch (err) {
         if (active) setSubscriptionError(err.response?.data?.message || "We couldn’t check your teacher access. Please retry before paying again.");
@@ -157,7 +159,7 @@ const BeTeacher = () => {
   const isPendingTeacher = user?.status === "pending" && user?.role === "teacher";
   const { active: hasActiveSubscription } = readTeacherAccess(teacherAccess, subscription);
   const needsReview = needsTeacherReview(teacherAccess, subscription, user?.status);
-  const showPlans = !hasActiveSubscription && !needsReview;
+  const showPlans = !hasActiveSubscription && !needsReview && !pendingReference;
 
   return (
     <>
@@ -194,7 +196,13 @@ const BeTeacher = () => {
 
           {needsReview && <NoticeBoard title="Your teacher access needs administrator review. Please contact support before paying again." type="warning" />}
 
-          {isApprovedTeacher && !hasActiveSubscription && !needsReview && <NoticeBoard title="Your teacher access is not active. If an administrator approved you, ask them to restore your free access before paying; otherwise, you can choose a plan below." type="warning" />}
+          {pendingReference && <div role="alert" className="mb-6 rounded-xl border border-amber-600 bg-amber-950/40 p-5 text-amber-100">
+            <p>A previous subscription payment needs verification or support review. Please do not pay again.</p>
+            <a className="mt-3 inline-block font-bold underline" href={`/dashboard/teacher/subscription/verify/${encodeURIComponent(pendingReference)}`}>Retry previous verification</a>
+            <a className="ml-4 underline" href="/contact">Contact support</a>
+          </div>}
+
+          {isApprovedTeacher && !hasActiveSubscription && !needsReview && !pendingReference && <NoticeBoard title="Your teacher access is not active. If an administrator approved you, ask them to restore your free access before paying; otherwise, you can choose a plan below." type="warning" />}
 
           {/* Teacher Profile Form + Plans */}
           {showPlans && (
@@ -277,7 +285,7 @@ const BeTeacher = () => {
               {/* Subscription Plans */}
               <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6">
                 <h3 className="text-xl font-bold text-white mb-2">2. Choose Your Plan</h3>
-                <p className="text-gray-400 text-sm mb-6">Subscribe to unlock the teacher platform and start selling courses. A payment processing fee may be added at checkout; review the total before confirming.</p>
+                <p className="text-gray-400 text-sm mb-6">Subscribe to unlock the teacher platform and start selling courses. Renewal is manual, not automatic. A payment processing fee may be added at checkout; review the total before confirming. If you have paid, retry verification instead of opening another checkout.</p>
 
                 <div className="space-y-4">
                   {Object.entries(PLANS).map(([key, plan]) => (
@@ -311,7 +319,7 @@ const BeTeacher = () => {
                       )}
                       <button
                         onClick={() => onSubscribe(key)}
-                        disabled={subscribeMutation.isPending && selectedPlan === key}
+                        disabled={subscribeMutation.isPending}
                         className={`w-full mt-4 py-2 rounded-lg font-bold transition ${
                           plan.popular
                             ? "bg-yellow-400 text-black hover:bg-yellow-500"
