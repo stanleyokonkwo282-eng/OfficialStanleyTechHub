@@ -30,8 +30,13 @@ export default function TeacherSubscriptionReturn() {
       if (!user?.role) throw new Error("Your payment was verified, but your account could not be refreshed. Please retry.");
       await refresh();
       if (!active) return;
-      navigate(user.role === "teacher" ? "/dashboard/teacher/subscription" : "/dashboard", { replace: true });
-      toast.success(response.data.message || "Teacher subscription activated.");
+      if (response.data.approvalRequired) {
+        navigate("/become-teacher", { replace: true });
+        toast.warning(response.data.message || "Your subscription is recorded, but teacher access needs administrator review. Please do not pay again.");
+      } else {
+        navigate(user.role === "teacher" ? "/dashboard/teacher/subscription" : "/dashboard", { replace: true });
+        toast.success(response.data.message || "Teacher subscription activated.");
+      }
     }).catch((err) => {
       if (active) setError(err.response?.data?.message || err.message || "Could not verify subscription. If you were charged, retry before paying again.");
     });

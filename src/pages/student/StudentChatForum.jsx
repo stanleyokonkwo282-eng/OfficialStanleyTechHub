@@ -949,7 +949,7 @@ export default function StudentChatForum() {
                 </div>
                 {topupLoading && <span className="text-[9px] text-amber-400 font-bold animate-pulse">Please wait…</span>}
               </div>
-              {unlimitedChat && <p className="relative text-[10px] text-emerald-300/90 font-semibold mt-2">Unlimited messaging and voice notes — included in your plan.</p>}
+              {unlimitedChat && <p className="relative text-[10px] text-emerald-300/90 font-semibold mt-2">Unlimited messaging and voice notes — included in your access.{knownBalance && <span className="mt-1 block text-zinc-400">Stored points: {Number(points).toLocaleString()} · not used while chat is unlimited.</span>}</p>}
               {hasNegativeBalance && <p className="relative text-[10px] text-amber-200/90 font-semibold mt-2">Your recorded balance is negative. Contact support to review it before topping up.</p>}
               <div className="relative flex gap-2 mt-2.5">
                 {!unlimitedChat && <button onClick={() => setShowTopUpModal(true)} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-black text-[11px] tracking-wide transition shadow-lg shadow-amber-500/20">⚡ Top Up Points</button>}

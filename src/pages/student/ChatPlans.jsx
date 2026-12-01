@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, Check, Coins, Headphones, LockKeyhole, MessageCircle, ShieldCheck, Video } from "lucide-react";
+import { toast } from "react-toastify";
 import HeadTag from "../../components/common/HeadTag";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import { useForumAccess } from "../../providers/ForumAccessContext";
@@ -48,8 +49,10 @@ export default function ChatPlans() {
       const response = await axiosSecure.get(`/forum/topup/verify/${encodeURIComponent(value)}`, { timeout: 20000, skipAuthRedirect: true });
       if (!response.data?.success) throw new Error(response.data?.message || "Could not verify this payment.");
       const result = await refresh();
-      if (result?.allowed) navigate("/dashboard/chat-forum", { replace: true });
-      else setMessage("Your payment was verified, but access could not be refreshed. Please retry; do not pay again.");
+      if (result?.allowed) {
+        toast.success(response.data.message || "Your payment was verified.");
+        navigate("/dashboard/chat-forum", { replace: true });
+      } else setMessage("Your payment was verified, but access could not be refreshed. Please retry; do not pay again.");
     } catch (err) {
       setMessage(err.response?.data?.message || err.response?.data?.error || err.message || "Payment could not be verified. If you were charged, contact support before paying again.");
     } finally { busyRef.current = false; setBusy(""); }
@@ -94,6 +97,7 @@ export default function ChatPlans() {
             <div><p className="text-xs font-bold uppercase tracking-[0.2em] text-amber-400">Pick your pack</p><h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">One purchase. Lasting access.</h2></div>
             <p className="flex items-center gap-2 text-xs text-zinc-400"><ShieldCheck size={16} className="text-emerald-400" /> Secure checkout with Paystack</p>
           </div>
+          <p className="mt-3 text-xs leading-5 text-zinc-400">A payment processing fee may be added at checkout. Review the total before confirming. If an administrator approved you as a teacher, ask them to check your free teacher access before purchasing.</p>
           <div className="mt-5 grid gap-4 md:grid-cols-3">
             {CHAT_PACKS.map((pack) => (
               <article key={pack.id} className={`relative flex flex-col rounded-3xl border p-6 ${pack.id === "pro" ? "border-amber-400/55 bg-[#1e1a12]" : "border-white/10 bg-zinc-900/70"}`}>
@@ -114,15 +118,15 @@ export default function ChatPlans() {
             ))}
           </div>
 
-          {!access?.allowed && <section className="mt-8 rounded-3xl border border-white/10 bg-zinc-900/60 p-6 sm:p-7">
+          <section className="mt-8 rounded-3xl border border-white/10 bg-zinc-900/60 p-6 sm:p-7">
             <h2 className="text-lg font-bold">Already bought a chat pack?</h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">If you were charged but still see this page, enter the payment reference from your Paystack receipt. We’ll verify it for this account; please don’t pay twice.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">If you were charged, enter the reference from your Paystack receipt to verify the purchase for this account. This also works if an administrator has since granted you free teacher access. Please don’t pay twice.</p>
             <form onSubmit={restore} className="mt-4 flex flex-col gap-3 sm:flex-row">
               <label className="sr-only" htmlFor="chat-payment-reference">Paystack payment reference</label>
               <input id="chat-payment-reference" value={reference} onChange={(event) => setReference(event.target.value)} maxLength={200} placeholder="Paystack payment reference" autoComplete="off" className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-amber-400" />
               <button type="submit" disabled={!!busy || loading} className="rounded-xl border border-amber-400/50 px-5 py-3 text-sm font-bold text-amber-300 hover:bg-amber-400/10 disabled:opacity-50">{busy === "restore" ? "Verifying…" : "Verify purchase"}</button>
             </form>
-          </section>}
+          </section>
           <p className="mt-6 text-center text-xs leading-5 text-zinc-500">Admins and teachers with active teacher access don’t need a separate chat pack. Need help? <Link to="/contact" className="text-amber-400 hover:underline">Contact support</Link>.</p>
         </div>
       </main>

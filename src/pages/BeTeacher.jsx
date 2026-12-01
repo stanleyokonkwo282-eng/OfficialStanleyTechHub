@@ -8,6 +8,7 @@ import useAxiosSecure from "../hooks/useAxiosSecure";
 import NoticeBoard from "./common/NoticeBoard";
 import { useState, useEffect } from "react";
 import { useForumAccess } from "../providers/ForumAccessContext";
+import { needsTeacherReview, readTeacherAccess } from "../utils/teacherAccess";
 
 const PLANS = {
   monthly: { label: "Monthly", price: 12500, originalPrice: 12500, discount: 0, period: "1 month", popular: false },
@@ -21,6 +22,7 @@ const BeTeacher = () => {
   const axiosSecure = useAxiosSecure();
   const [selectedPlan, setSelectedPlan] = useState(null);
   const [subscription, setSubscription] = useState(null);
+  const [teacherAccess, setTeacherAccess] = useState(null);
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
   const [subscriptionError, setSubscriptionError] = useState("");
   const [checkAttempt, setCheckAttempt] = useState(0);
@@ -45,7 +47,10 @@ const BeTeacher = () => {
       setSubscriptionLoading(true); setSubscriptionError("");
       try {
         const res = await axiosSecure.get("/subscriptions/my-subscription");
-        if (active) setSubscription(res.data?.subscription || null);
+        if (active) {
+          setSubscription(res.data?.subscription || null);
+          setTeacherAccess(res.data?.teacherAccess || null);
+        }
       } catch (err) {
         if (active) setSubscriptionError(err.response?.data?.message || "We couldn’t check your teacher access. Please retry before paying again.");
       } finally { if (active) setSubscriptionLoading(false); }
@@ -103,6 +108,7 @@ const BeTeacher = () => {
         window.location.href = data.authorizationUrl;
       } else if (data?.success && data?.qaBypass) {
         setSubscription(data.subscription || null);
+        setTeacherAccess({ active: true, source: "subscription" });
         await reloadAuthUser?.();
         await refreshForumAccess();
         Swal.fire({ title: "Teacher access activated", text: data.message, icon: "success", background: "#18181b", color: "#fff", confirmButtonColor: "#facc15" });
@@ -147,8 +153,9 @@ const BeTeacher = () => {
 
   const isApprovedTeacher = user?.status === "approved" && user?.role === "teacher";
   const isPendingTeacher = user?.status === "pending" && user?.role === "teacher";
-  const hasActiveSubscription = subscription?.status === "active" && !!subscription?.endDate && new Date(subscription.endDate).getTime() > Date.now();
-  const showPlans = !hasActiveSubscription;
+  const { active: hasActiveSubscription } = readTeacherAccess(teacherAccess, subscription);
+  const needsReview = needsTeacherReview(teacherAccess, subscription, user?.status);
+  const showPlans = !hasActiveSubscription && !needsReview;
 
   return (
     <>
@@ -183,12 +190,9 @@ const BeTeacher = () => {
             <NoticeBoard title="Your teacher account is pending admin approval" type="warning" />
           )}
 
-          {/* Rejected teacher */}
-          {user?.status === "rejected" && user?.role === "teacher" && (
-            <NoticeBoard title="Your teacher request has been rejected. Please contact support." type="error" />
-          )}
+          {needsReview && <NoticeBoard title="Your teacher access needs administrator review. Please contact support before paying again." type="warning" />}
 
-          {isApprovedTeacher && !hasActiveSubscription && <NoticeBoard title="Your teacher access is not active. Choose a plan below to renew." type="warning" />}
+          {isApprovedTeacher && !hasActiveSubscription && !needsReview && <NoticeBoard title="Your teacher access is not active. If an administrator approved you, ask them to restore your free access before paying; otherwise, you can choose a plan below." type="warning" />}
 
           {/* Teacher Profile Form + Plans */}
           {showPlans && (
@@ -271,7 +275,7 @@ const BeTeacher = () => {
               {/* Subscription Plans */}
               <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6">
                 <h3 className="text-xl font-bold text-white mb-2">2. Choose Your Plan</h3>
-                <p className="text-gray-400 text-sm mb-6">Subscribe to unlock the teacher platform and start selling courses.</p>
+                <p className="text-gray-400 text-sm mb-6">Subscribe to unlock the teacher platform and start selling courses. A payment processing fee may be added at checkout; review the total before confirming.</p>
 
                 <div className="space-y-4">
                   {Object.entries(PLANS).map(([key, plan]) => (

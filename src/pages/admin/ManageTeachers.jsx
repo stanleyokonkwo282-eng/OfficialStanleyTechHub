@@ -3,173 +3,74 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "react-toastify";
 import Swal from "sweetalert2";
-import ContentNotFound from "../../components/common/ContentNotFound";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 
 export default function ManageTeachers() {
-  const queryClient = useQueryClient();
-  const axiosSecure = useAxiosSecure();
-  const [currentPage, setCurrentPage] = useState(1);
   const { user } = useAuth();
-
-  const { data: coursesData, isLoading } = useQuery({
-    queryKey: ["admin-teachers", { page: currentPage }],
-    queryFn: async () => {
-      const res = await axiosSecure.get("/courses/all", {
-        params: { page: currentPage, limit: 10 },
-      });
-      return res.data;
-    },
-    enabled: user?.accessToken !== null,
+  const axiosSecure = useAxiosSecure();
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["admin-teachers", page],
+    queryFn: async () => (await axiosSecure.get("/teachers", { params: { page, limit: 10 } })).data,
+    enabled: !!user,
   });
-
   const updateStatus = useMutation({
-    mutationFn: async ({ id, status }) => {
-      await axiosSecure.patch(`/courses/change-status/${id}`, { status });
+    mutationFn: async ({ id, status }) => axiosSecure.patch(`/change-teacher-status/${encodeURIComponent(id)}`, { status }),
+    onSuccess: (_result, variables) => {
+      toast.success(variables.status === "approved" ? "Free teacher access granted" : "Teacher approval removed");
+      queryClient.invalidateQueries({ queryKey: ["admin-teachers"] });
+      queryClient.invalidateQueries({ queryKey: ["users"] });
     },
-    onSuccess: () => {
-      toast.success("Status updated");
-      queryClient.invalidateQueries(["admin-teachers"]);
-    },
-    onError: () => {
-      toast.error("Failed to update status");
-    },
+    onError: (error) => toast.error(error.response?.data?.message || "Could not update teacher access"),
   });
 
-  const handleStatusChange = (id, status) => {
+  const confirmChange = (teacher, status) => {
+    const approving = status === "approved";
     Swal.fire({
-      title: `Are you sure to ${status}?`,
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonText: `Yes, ${status}`,
-      background: "#18181b",
-      color: "#fff",
-      confirmButtonColor: "#facc15",
+      title: approving ? "Grant free teacher access?" : "Remove teacher approval?",
+      text: approving
+        ? `Give ${teacher.name || teacher.displayName || "this member"} (${teacher.email}) full teacher privileges and unlimited chat without a payment, until you remove approval.`
+        : `Remove teacher privileges for ${teacher.name || teacher.displayName || "this member"} (${teacher.email}). Existing paid subscriptions are not cancelled or refunded automatically; a separately purchased chat pack is retained.`,
+      icon: "question", showCancelButton: true,
+      confirmButtonText: approving ? "Yes, grant access" : "Yes, remove approval",
+      background: "#18181b", color: "#fff", confirmButtonColor: approving ? "#facc15" : "#dc2626",
       cancelButtonColor: "#3f3f46",
-    }).then((result) => {
-      if (result.isConfirmed) {
-        updateStatus.mutate({ id, status });
-      }
-    });
-  };
-
-  const handleNextPage = () => {
-    if (coursesData?.hasNextPage) {
-      setCurrentPage((prevPage) => prevPage + 1);
-    } else {
-      toast.error("No more pages available");
-    }
-  };
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) {
-      setCurrentPage((prevPage) => prevPage - 1);
-    } else {
-      toast.error("You are already on the first page");
-    }
+    }).then((result) => { if (result.isConfirmed) updateStatus.mutate({ id: teacher._id, status }); });
   };
 
   if (isLoading) return <LoaderSpinner />;
-
-  if (coursesData?.courses?.length === 0)
-    return <ContentNotFound title="No Courses Found" />;
+  if (isError) return <div className="min-h-screen bg-black p-6 text-white"><p role="alert">Couldn’t load teachers.</p><button type="button" onClick={() => refetch()} className="mt-3 rounded-lg bg-yellow-400 px-4 py-2 font-bold text-black">Retry</button></div>;
+  const teachers = data?.teachers || [];
 
   return (
-    <div className="p-4 bg-black text-white min-h-screen">
-      <h2 className="text-2xl font-bold mb-4 text-white">All Courses</h2>
-
-      <div className="overflow-x-auto">
-        <table className="table w-full border border-zinc-800 bg-zinc-950 min-w-[1000px]">
-          <thead>
-            <tr className="bg-zinc-900 text-gray-300">
-              <th className="text-gray-300">Image</th>
-              <th className="text-gray-300">Title</th>
-              <th className="text-gray-300">Email</th>
-              <th className="text-gray-300">Status</th>
-              <th className="text-gray-300">Progress</th>
-              <th className="text-gray-300">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {coursesData?.courses?.map((course) => (
-              <tr
-                key={course._id}
-                className="border-t border-zinc-800 hover:bg-zinc-900 text-gray-200"
-              >
-                <td>
-                  <img
-                    src={course.image || course.thumbnail || "/logo.png"}
-                    alt={`${course.title} course thumbnail`}
-                    className="w-16 h-12 rounded"
-                    onError={(e) => { e.target.src = "/logo.png"; }}
-                  />
-                </td>
-                <td className="text-white">{course.title}</td>
-                <td className="text-gray-400">{course.instructorEmail}</td>
-                <td>
-                  <span
-                    className={`badge ${
-                      course.status === "approved"
-                        ? "badge-success"
-                        : course.status === "rejected"
-                        ? "badge-error"
-                        : "badge-warning"
-                    }`}
-                  >
-                    {course.status}
-                  </span>
-                </td>
-                <td>
-                  <Link
-                    to={`/dashboard/courses/${course._id}`}
-                    className={`btn btn-sm bg-zinc-800 border-zinc-700 text-white hover:bg-zinc-700 ${
-                      course.status === "pending" ? "btn-disabled" : ""
-                    }`}
-                  >
-                    Progress
-                  </Link>
-                </td>
-                <td>
-                  <button
-                    className="btn btn-xs bg-yellow-400 text-black hover:bg-yellow-500 border-none mr-2"
-                    disabled={course.status === "approved"}
-                    onClick={() => handleStatusChange(course._id, "approved")}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    className="btn btn-xs bg-red-600 text-white hover:bg-red-700 border-none"
-                    disabled={course.status === "rejected"}
-                    onClick={() => handleStatusChange(course._id, "rejected")}
-                  >
-                    Reject
-                  </button>
-                </td>
+    <div className="min-h-screen bg-black p-4 text-white sm:p-6">
+      <h2 className="text-2xl font-bold">All Teachers</h2>
+      <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-400">Approve a person to grant free teacher access until you remove approval. To restore access to a previously selected person, use the grant button below or find them under <Link to="/dashboard/users" className="font-bold text-yellow-400 underline">All Users</Link>. Manage course approvals under <Link to="/dashboard/courses" className="font-bold text-yellow-400 underline">All Courses</Link>.</p>
+      {teachers.length === 0 ? <p className="mt-8 text-zinc-400">No teachers on this page.</p> : (
+        <div className="mt-6 overflow-x-auto">
+          <table className="table min-w-[760px] w-full border border-zinc-800 bg-zinc-950">
+            <thead><tr className="bg-zinc-900 text-zinc-300"><th>Name</th><th>Email</th><th>Approval</th><th>Actions</th></tr></thead>
+            <tbody>{teachers.map((teacher) => (
+              <tr key={teacher._id} className="border-t border-zinc-800">
+                <td className="font-semibold">{teacher.name || teacher.displayName || "Academy member"}</td>
+                <td className="text-zinc-400">{teacher.email}</td>
+                <td><span className={`badge ${teacher.status === "approved" ? "badge-success" : "badge-warning"}`}>{teacher.status || "pending"}</span></td>
+                <td><div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => confirmChange(teacher, "approved")} disabled={updateStatus.isPending} className="rounded-lg bg-yellow-400 px-3 py-2 text-xs font-bold text-black disabled:opacity-50">{teacher.status === "approved" ? "Grant / restore free access" : "Approve & grant free"}</button>
+                  <button type="button" onClick={() => confirmChange(teacher, "rejected")} disabled={updateStatus.isPending} className="rounded-lg bg-red-700 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{teacher.status === "approved" ? "Remove approval" : "Reject"}</button>
+                </div></td>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="join mt-10 flex justify-center">
-          <button
-            disabled={currentPage === 1}
-            onClick={handlePrevPage}
-            className="join-item btn bg-zinc-900 border-zinc-700 text-white hover:bg-zinc-800"
-          >
-            «
-          </button>
-          <button className="join-item btn bg-zinc-900 border-zinc-700 text-white">
-            Page {currentPage} of {coursesData?.totalPages}
-          </button>
-          <button
-            disabled={!coursesData?.hasNextPage}
-            onClick={handleNextPage}
-            className="join-item btn bg-zinc-900 border-zinc-700 text-white hover:bg-zinc-800"
-          >
-            »
-          </button>
+            ))}</tbody>
+          </table>
         </div>
+      )}
+      <div className="mt-6 flex items-center gap-3 text-sm">
+        <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1} className="rounded-lg border border-zinc-700 px-3 py-2 disabled:opacity-40">Previous</button>
+        <span>Page {page} of {Math.max(1, data?.totalPages || 1)}</span>
+        <button type="button" onClick={() => setPage((current) => current + 1)} disabled={!data?.hasNextPage} className="rounded-lg border border-zinc-700 px-3 py-2 disabled:opacity-40">Next</button>
       </div>
     </div>
   );

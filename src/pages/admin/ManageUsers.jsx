@@ -13,14 +13,13 @@ export default function AllUsers() {
   const [page, setPage] = useState(1);
   const { user } = useAuth();
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["users", { page, search }],
     queryFn: async () => {
-      const res = await axiosSecure.get(`/users?search=${search}&page=${page}`);
+      const res = await axiosSecure.get("/users", { params: { search, page } });
       return res.data;
     },
-    onError: () => console.error("Failed to fetch users"),
-    enabled: user?.accessToken !== null,
+    enabled: !!user?.email,
   });
 
   const makeAdmin = useMutation({
@@ -29,7 +28,8 @@ export default function AllUsers() {
     },
     onSuccess: () => {
       toast.success("User promoted to admin");
-      queryClient.invalidateQueries(["users"]);
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-teachers"] });
     },
     onError: () => toast.error("Failed to promote user"),
   });
@@ -39,15 +39,17 @@ export default function AllUsers() {
       return await axiosSecure.post(`/admin/teachers`, { userId: id });
     },
     onSuccess: () => {
-      toast.success("User promoted to teacher (free access)");
-      queryClient.invalidateQueries(["users"]);
+      toast.success("Free teacher access granted until approval is removed");
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-teachers"] });
     },
-    onError: () => toast.error("Failed to promote user to teacher"),
+    onError: (error) => toast.error(error.response?.data?.message || "Could not grant teacher access"),
   });
 
   const handleSearch = (e) => {
     e.preventDefault();
     const text = e.target.search.value.trim();
+    setPage(1);
     setSearch(text);
   };
 
@@ -69,20 +71,20 @@ export default function AllUsers() {
     });
   };
 
-  const handleMakeTeacher = (id) => {
+  const handleMakeTeacher = (member) => {
     Swal.fire({
       icon: "question",
-      title: "Make Teacher (Free)?",
-      text: "This will give the user free teacher access without subscription.",
+      title: "Grant free teacher access?",
+      text: `Give ${member.name || member.displayName || "this member"} (${member.email}) teacher privileges, including unlimited chat and free calls, until you remove their approval? No payment is required.`,
       showCancelButton: true,
-      confirmButtonText: "Yes, Make Teacher",
+      confirmButtonText: "Yes, grant access",
       background: "#18181b",
       color: "#fff",
       confirmButtonColor: "#facc15",
       cancelButtonColor: "#3f3f46",
     }).then((result) => {
       if (result.isConfirmed) {
-        makeTeacher.mutate(id);
+        makeTeacher.mutate(member._id);
       }
     });
   };
@@ -105,9 +107,6 @@ export default function AllUsers() {
 
   if (isLoading) return <LoaderSpinner />;
 
-  if (data?.users?.length === 0)
-    return <p className="text-center my-10 text-white">No users found</p>;
-
   return (
     <div className="p-5 bg-black text-white min-h-screen">
       <div className="flex items-center justify-between mb-4">
@@ -118,6 +117,7 @@ export default function AllUsers() {
             name="search"
             type="text"
             placeholder="Search by name or email"
+            aria-label="Search by name or email"
             className="input input-bordered w-64 bg-zinc-900 border-zinc-700 text-white placeholder-gray-400 focus:outline-none focus:border-yellow-400"
           />
           <button
@@ -129,6 +129,8 @@ export default function AllUsers() {
         </form>
       </div>
 
+      {isError && <div role="alert" className="mb-4 text-red-300">Couldn’t load users. <button type="button" onClick={() => refetch()} className="underline">Retry</button></div>}
+      {!isError && data?.users?.length === 0 && <p className="my-6 text-zinc-400">No users found. Try another name or email.</p>}
       <div className="overflow-x-auto">
         <table className="table w-full border border-zinc-800 bg-zinc-950 min-w-[1000px]">
           <thead>
@@ -176,10 +178,10 @@ export default function AllUsers() {
                     </button>
                     <button
                       className="btn btn-sm bg-green-500 text-white border-none hover:bg-green-600 disabled:opacity-50"
-                      onClick={() => handleMakeTeacher(user._id)}
-                      disabled={user.role === "teacher"}
+                      onClick={() => handleMakeTeacher(user)}
+                      disabled={user.role === "admin" || makeTeacher.isPending}
                     >
-                      {user.role === "teacher" ? "Teacher" : "Make Teacher"}
+                      {user.role === "teacher" ? "Grant / restore free access" : "Make Teacher (Free)"}
                     </button>
                   </div>
                 </td>
@@ -197,7 +199,7 @@ export default function AllUsers() {
             Previous
           </button>
           <div className="px-4 py-2 border border-zinc-700 rounded bg-zinc-900 text-white">
-            Page: {page} of {data?.totalPages}
+            Page: {page} of {Math.max(1, data?.totalPages || 1)}
           </div>
           <button
             disabled={!data?.hasNextPage}

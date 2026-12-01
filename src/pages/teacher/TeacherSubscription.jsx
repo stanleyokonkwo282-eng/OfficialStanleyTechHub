@@ -4,6 +4,7 @@ import HeadTag from "../../components/common/HeadTag";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
+import { needsTeacherReview, readTeacherAccess } from "../../utils/teacherAccess";
 
 export default function TeacherSubscription() {
   const { user } = useAuth();
@@ -38,9 +39,13 @@ export default function TeacherSubscription() {
     }
   };
 
-  const isActive = subscription?.status === "active" && !!subscription?.endDate && new Date(subscription.endDate).getTime() > Date.now();
-  const isFreeGrant = subscription?.amount === 0 && String(subscription?.paystackReference || "").startsWith("ADMIN-FREE-");
-  const planDetails = isFreeGrant ? { label: "Admin-granted access", price: "₦0", period: "" } : getPlanDetails(subscription?.plan || userSub?.plan);
+  // The backend's effective decision distinguishes an indefinite admin grant
+  // from a paid plan and prevents old cancelled grants appearing active.
+  const access = data?.teacherAccess;
+  const { active: isActive, isFreeGrant } = readTeacherAccess(access, subscription);
+  const needsReview = needsTeacherReview(access, subscription, data?.user?.status || user?.status);
+  const planDetails = isFreeGrant ? { label: "Admin-approved teacher access", price: "₦0", period: "No payment required" } : getPlanDetails(subscription?.plan || userSub?.plan);
+  const startedAt = isFreeGrant ? access?.grantedAt || subscription?.startDate : subscription?.startDate;
 
   const handleRenew = async () => {
     try {
@@ -72,7 +77,7 @@ export default function TeacherSubscription() {
             <div className="bg-zinc-950 border border-green-700 rounded-2xl p-8">
               <div className="flex items-center gap-3 mb-6">
                 <span className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></span>
-                <span className="text-green-400 font-bold text-lg">Active Subscription</span>
+                <span className="text-green-400 font-bold text-lg">{isFreeGrant ? "Active teacher access" : "Active subscription"}</span>
               </div>
 
               <div className="grid md:grid-cols-2 gap-6">
@@ -91,23 +96,23 @@ export default function TeacherSubscription() {
                 <div>
                   <p className="text-gray-400 text-sm">Started</p>
                   <p className="text-white">
-                    {subscription.startDate ? new Date(subscription.startDate).toLocaleDateString() : "—"}
+                    {startedAt ? new Date(startedAt).toLocaleDateString() : "—"}
                   </p>
                 </div>
                 <div>
                   <p className="text-gray-400 text-sm">Expires</p>
                   <p className="text-white">
-                    {subscription.endDate ? new Date(subscription.endDate).toLocaleDateString() : "—"}
+                    {isFreeGrant ? "When approval is removed" : subscription?.endDate ? new Date(subscription.endDate).toLocaleDateString() : "—"}
                   </p>
                 </div>
               </div>
 
               <div className="mt-8 pt-6 border-t border-zinc-800">
                 <p className="text-gray-400 text-sm mb-1">
-                  Your subscription gives you full access to the teacher platform including course creation, student management, and earnings.
+                  Your {isFreeGrant ? "teacher access" : "subscription"} gives you full access to the teacher platform including course creation, student management, and earnings.
                 </p>
                 <p className="text-emerald-400 text-sm font-semibold mb-4">
-                  ✓ Unlimited chat and voice notes included, with free voice and video calls — no separate chat pack needed. Access is valid through {new Date(subscription.endDate).toLocaleDateString()}.
+                  ✓ Unlimited chat and voice notes included, with free voice and video calls — no separate chat pack needed. {isFreeGrant ? "Your administrator granted this access until approval is removed." : `Access is valid through ${new Date(subscription.endDate).toLocaleDateString()}.`}
                 </p>
                 <div className="flex flex-wrap gap-3">
                   <a
@@ -116,28 +121,28 @@ export default function TeacherSubscription() {
                   >
                     Go to Teacher Dashboard
                   </a>
-                  <button
+                  {!isFreeGrant && <button
                     onClick={handleRenew}
                     disabled={renewing}
                     className="inline-block bg-zinc-800 text-white px-6 py-3 rounded-lg font-bold hover:bg-zinc-700 transition disabled:opacity-50"
                   >
                     {renewing ? "Starting renewal…" : "Renew Subscription"}
-                  </button>
+                  </button>}
                 </div>
               </div>
             </div>
           ) : (
             <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-8 text-center">
               <div className="text-5xl mb-4">📋</div>
-              <h3 className="text-2xl font-bold text-white mb-2">No Active Subscription</h3>
+              <h3 className="text-2xl font-bold text-white mb-2">{needsReview ? "Teacher access needs review" : "No Active Subscription"}</h3>
               <p className="text-gray-400 mb-6">
-                You need an active subscription to access the teacher platform and start selling courses.
+                {needsReview ? "Please contact the administrator before paying again." : "If an administrator approved you as a teacher, ask them to restore your free access before paying. Otherwise, choose a subscription to access the teacher platform."}
               </p>
               <a
-                href="/become-teacher"
+                href={needsReview ? "/contact" : "/become-teacher"}
                 className="inline-block bg-yellow-400 text-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-500 transition"
               >
-                Choose a Plan
+                {needsReview ? "Contact support" : "Choose a Plan"}
               </a>
             </div>
           )}
