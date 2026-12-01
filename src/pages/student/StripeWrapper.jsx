@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import LoaderDotted from "../../components/common/LoaderDotted";
 import useAuth from "../../hooks/useAuth";
@@ -14,6 +14,8 @@ const StripeWrapper = () => {
   const axiosSecure = useAxiosSecure();
   const reference = searchParams.get("reference");
   const [initiating, setInitiating] = useState(false);
+  const [verificationError, setVerificationError] = useState("");
+  const attemptedReference = useRef("");
 
   const { data: courseDetails } = useQuery({
     queryKey: ["courseDetails", user?.email, id],
@@ -25,44 +27,36 @@ const StripeWrapper = () => {
     },
   });
 
-  const paystackCourseUrl =
-    import.meta.env.VITE_PAYSTACK_COURSE_URL || "https://paystack.shop/pay/CreatorsHubAcademy";
-
   const verifyMutation = useMutation({
-    mutationFn: async ({ reference, courseId, format }) => {
-      const res = await axiosSecure.get(`/courses/verify-payment/${reference}`, {
-        params: { courseId, format },
+    mutationFn: async (paymentReference) => {
+      const res = await axiosSecure.get(`/courses/verify-payment/${encodeURIComponent(paymentReference)}`, {
+        params: { courseId: id }, skipAuthRedirect: true,
       });
       return res.data;
     },
     onSuccess: (data) => {
       if (data.success) {
-        toast.success("Payment verified! You are now enrolled.");
-        window.location.href = `/dashboard/learn/${id}`;
-      } else {
-        toast.error(data.message || "Payment verification failed.");
-        window.location.href = `/courses/${id}`;
-      }
-    },
-    onError: () => {
-      toast.error("Could not verify payment. Contact support if you were charged.");
-      window.location.href = `/courses/${id}`;
-    },
-  });
-
-  useEffect(() => {
-    if (reference) {
-      const courseId = sessionStorage.getItem("enrollmentCourseId");
-      const format = sessionStorage.getItem("enrollmentFormat") || "video";
-      if (courseId) {
         sessionStorage.removeItem("enrollmentCourseId");
         sessionStorage.removeItem("enrollmentFormat");
+        toast.success("Payment verified! You are now enrolled.");
+        window.location.replace(data.accessUrl || `/dashboard/learn/${id}`);
+      } else {
+        setVerificationError(data.message || "Could not verify this payment. Please retry without paying again.");
       }
-      verifyMutation.mutate({ reference, courseId: courseId || id, format });
+    },
+    onError: (error) => {
+      setVerificationError(error?.response?.data?.message || "Could not verify this payment. Please retry without paying again.");
+    },
+  });
+  const verifyRef = useRef(verifyMutation.mutate);
+  verifyRef.current = verifyMutation.mutate;
+  useEffect(() => {
+    if (reference && user?.uid && attemptedReference.current !== reference) {
+      attemptedReference.current = reference;
+      setVerificationError("");
+      verifyRef.current(reference);
     }
-  }, [reference, verifyMutation, id]);
-
-  if (!courseDetails) return <LoaderDotted />;
+  }, [reference, user?.uid]);
 
   if (reference) {
     return (
@@ -72,15 +66,31 @@ const StripeWrapper = () => {
           <div className="absolute bottom-0 right-0 w-96 h-96 rounded-full bg-purple-500/10 blur-[130px]" aria-hidden />
         </div>
         <div className="relative w-full max-w-xl rounded-3xl border border-zinc-800 bg-zinc-950/80 backdrop-blur-xl shadow-2xl shadow-black/60 p-10 text-center">
-          <div className="mx-auto mb-5 h-12 w-12 rounded-2xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center">
-            <div className="h-6 w-6 border-2 border-amber-400/30 border-t-amber-400 rounded-full animate-spin" />
-          </div>
-          <h2 className="text-2xl font-black text-white mb-2">Verifying Payment...</h2>
-          <p className="text-zinc-400">Please wait while we confirm your enrollment.</p>
+          {verificationError ? (
+            <>
+              <h2 className="text-2xl font-black text-white mb-2">Payment needs verification</h2>
+              <p className="text-zinc-300">{verificationError}</p>
+              <p className="text-amber-300 text-sm mt-3">If you were charged, please do not pay again. Keep this page or reference for support.</p>
+              <p className="text-zinc-400 text-xs mt-3 break-all">Reference: {reference}</p>
+              <button type="button" disabled={verifyMutation.isPending} onClick={() => { setVerificationError(""); verifyMutation.mutate(reference); }} className="mt-6 px-6 py-3 rounded-xl bg-amber-400 text-black font-bold disabled:opacity-60">
+                {verifyMutation.isPending ? "Checking…" : "Retry verification"}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="mx-auto mb-5 h-12 w-12 rounded-2xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center">
+                <div className="h-6 w-6 border-2 border-amber-400/30 border-t-amber-400 rounded-full animate-spin" />
+              </div>
+              <h2 className="text-2xl font-black text-white mb-2">Verifying Payment...</h2>
+              <p className="text-zinc-400">Please wait while we confirm your enrollment.</p>
+            </>
+          )}
         </div>
       </div>
     );
   }
+
+  if (!courseDetails) return <LoaderDotted />;
 
   return (
     <div className="min-h-screen bg-[#0a0a0f] text-white py-12 px-4 relative overflow-hidden">
@@ -134,7 +144,7 @@ const StripeWrapper = () => {
               </div>
               <button
                 onClick={async () => {
-                  const format = courseDetails?.hasPdf ? "pdf" : "video";
+                  const format = courseDetails?.hasHtml ? "html" : courseDetails?.hasPdf ? "pdf" : "video";
                   sessionStorage.setItem("enrollmentFormat", format);
                   sessionStorage.setItem("enrollmentCourseId", id);
                   setInitiating(true);
@@ -144,18 +154,16 @@ const StripeWrapper = () => {
                     const data = res.data;
                     if (data.success && data.free) {
                       toast.success("🎉 Enrolled! This course is free.");
-                      window.location.href = `/dashboard/learn/${id}`;
+                      window.location.href = data.accessUrl || `/dashboard/learn/${id}`;
                       return;
                     }
                     if (data.success && data.authorizationUrl) {
                       window.location.href = data.authorizationUrl;
                       return;
                     }
-                    toast.error(data.message || "Could not start checkout — using secure payment page…");
-                    window.location.href = paystackCourseUrl;
+                    toast.error(data.message || "Could not start checkout. Please contact support if you were charged.");
                   } catch (err) {
-                    toast.error(err.response?.data?.message || "Could not start checkout — using secure payment page…");
-                    window.location.href = paystackCourseUrl;
+                    toast.error(err.response?.data?.message || "Could not start checkout. Please contact support if you were charged.");
                   } finally {
                     setInitiating(false);
                   }

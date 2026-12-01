@@ -172,6 +172,9 @@ export default function CoursePlayer() {
       if (data.success) {
         toast.success("Payment verified! You are now enrolled.");
         queryClient.invalidateQueries(["enrollment-check", courseId, user?.email]);
+        if (data.accessUrl && data.accessUrl !== `/dashboard/learn/${courseId}`) {
+          navigate(data.accessUrl, { replace: true });
+        }
       } else {
         toast.error(data.message || "Payment verification failed.");
       }
