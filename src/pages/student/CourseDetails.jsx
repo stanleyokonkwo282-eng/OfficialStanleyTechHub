@@ -237,7 +237,7 @@ const CourseDetails = () => {
                 <div className="flex justify-between">
                   <span className="text-gray-400">Students Enrolled</span>
                   <span className="text-white font-medium">
-                    {course.enrollments?.length || 0} students
+                    {course.totalEnrollments ?? 0} students
                   </span>
                 </div>
                 <div className="flex justify-between">

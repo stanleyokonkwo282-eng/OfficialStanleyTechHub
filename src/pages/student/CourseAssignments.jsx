@@ -49,11 +49,9 @@ const CourseAssignments = () => {
   const { data: existingFeedbacks } = useQuery({
     queryKey: ["feedbacks", courseId, user.email],
     queryFn: async () => {
-      const response = await axios.get(
-        `${
-          import.meta.env.VITE_BASE_URL
-        }/feedbacks?courseId=${courseId}&studentEmail=${user.email}`
-      );
+      const response = await axiosSecure.get("/feedbacks", {
+        params: { courseId, studentEmail: user.email },
+      });
       return response.data.feedbacks;
     },
     onError: (error) => {
