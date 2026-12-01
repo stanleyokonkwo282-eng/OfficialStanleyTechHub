@@ -45,7 +45,7 @@ export default function Certificate() {
   // Exam attempts also gate the certificate flow: passing the final exam
   // unlocks the request even if lesson-checkpoint progress lags (e.g.
   // document-only courses such as HTML handbooks have no checkpoints).
-  const { data: attemptsData } = useQuery({
+  const { data: attemptsData, isLoading: attemptsLoading, isError: attemptsError } = useQuery({
     queryKey: ["cert-attempts", courseId, user?.email],
     queryFn: async () => {
       const res = await axiosSecure.get(
@@ -73,37 +73,35 @@ export default function Certificate() {
         window.location.href = data.authorizationUrl;
       } else if (data?.alreadyApproved) {
         toast.success("Certificate already approved!");
-        queryClient.invalidateQueries(["certificate", courseId, user?.email]);
+        queryClient.invalidateQueries({ queryKey: ["certificate", courseId, user?.email] });
       } else {
         toast.error(data?.message || "Could not start payment.");
       }
     },
-    onError: () => {
-      toast.error("Could not start payment. Please try again.");
+    onError: (error) => {
+      toast.error(error?.response?.data?.message || "Could not start payment. Please try again.");
     },
   });
 
   const paystackVerifyMutation = useMutation({
     mutationFn: async (reference) => {
-      const res = await axiosSecure.get(`/certificates/paystack/verify/${reference}`);
+      const res = await axiosSecure.get(`/certificates/paystack/verify/${encodeURIComponent(reference)}`, { skipAuthRedirect: true });
       return res.data;
     },
-    onSuccess: (data) => {
-      if (data.success) {
-        toast.success("Payment verified! Your certificate is ready.");
-        queryClient.invalidateQueries(["certificate", courseId, user?.email]);
-      } else {
-        toast.error(data.message || "Payment verification failed. Contact support if you were charged.");
+    onSuccess: async (data) => {
+      if (!data?.success) {
+        toast.error(data?.message || "Verification is not complete. Do not pay again; contact support.");
+        return;
       }
+      toast.success("Payment verified! Your certificate is ready.");
+      await queryClient.invalidateQueries({ queryKey: ["certificate", courseId, user?.email] });
       const nextParams = new URLSearchParams(searchParams);
       nextParams.delete("reference");
+      nextParams.delete("trxref");
       setSearchParams(nextParams, { replace: true });
     },
-    onError: () => {
-      toast.error("Could not verify payment. Contact support if you were charged.");
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.delete("reference");
-      setSearchParams(nextParams, { replace: true });
+    onError: (error) => {
+      toast.error(error?.response?.data?.message || "Verification is not complete. Do not pay again; retry or contact support.");
     },
   });
 
@@ -122,14 +120,30 @@ export default function Certificate() {
   });
 
   useEffect(() => {
-    if (paystackReference && !paystackVerifyMutation.isPending && !paystackVerifyMutation.isSuccess) {
+    if (paystackReference && user?.email && !paystackVerifyMutation.isPending && !paystackVerifyMutation.isSuccess && !paystackVerifyMutation.isError) {
       paystackVerifyMutation.mutate(paystackReference);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paystackReference]);
+  }, [paystackReference, user?.email]);
 
-  if (courseLoading || progressLoading || certLoading || paystackVerifyMutation.isPending) {
+  if (courseLoading || progressLoading || certLoading || attemptsLoading || (paystackReference && paystackVerifyMutation.isPending)) {
     return <LoaderSpinner />;
+  }
+
+  // Never discard a failed payment reference or invite a second payment.
+  if (paystackReference) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-6">
+        <div className="max-w-lg w-full rounded-2xl border border-amber-700 bg-zinc-950 p-8 text-center">
+          <h1 className="text-2xl font-bold text-amber-400">Payment verification pending</h1>
+          <p className="mt-4 text-gray-300">If you were charged, do not pay again. Sign in with the account used for payment and retry, or contact support.</p>
+          <p className="mt-4 break-all text-sm text-gray-400">Reference: <span className="font-mono text-white">{paystackReference}</span></p>
+          {paystackVerifyMutation.isError && <p className="mt-3 text-sm text-amber-300">{paystackVerifyMutation.error?.response?.data?.message || "We could not verify this payment yet."}</p>}
+          <button disabled={!user?.email || paystackVerifyMutation.isPending} onClick={() => paystackVerifyMutation.mutate(paystackReference)} className="mt-6 rounded-lg bg-yellow-400 px-6 py-3 font-bold text-black disabled:opacity-50">Retry verification</button>
+          <p className="mt-4 text-sm"><a className="text-green-400 underline" href="https://wa.me/2348134438808" target="_blank" rel="noreferrer">Contact support on WhatsApp</a></p>
+        </div>
+      </div>
+    );
   }
 
   const courseName = courseData?.course?.title || "Digital Skills Course";
@@ -239,20 +253,14 @@ export default function Certificate() {
     );
   }
 
-  // Certificate payment — Paystack only
-  if (!progressData?.percentage || progressData?.percentage < 100) {
+  // Certificate payment requires a passed exam, not only completed lessons.
+  if (attemptsError || !alreadyPassedExam) {
     return (
       <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-4 px-4">
-        <div className="text-6xl">📚</div>
-        <p className="text-white text-2xl font-bold">Course Not Completed Yet</p>
-        <p className="text-gray-400 text-center">Complete all lessons to earn your certificate.</p>
-        <div className="w-64 bg-zinc-800 rounded-full h-4 mt-2">
-          <div className="bg-yellow-400 h-4 rounded-full transition-all" style={{ width: `${progressData?.percentage || 0}%` }} />
-        </div>
-        <p className="text-yellow-400 text-2xl font-bold">{progressData?.percentage || 0}% Complete</p>
-        <button onClick={() => navigate(`/dashboard/learn/${courseId}`)} className="bg-yellow-400 text-black px-8 py-3 rounded-lg font-bold hover:bg-yellow-500">
-          Continue Learning
-        </button>
+        <div className="text-6xl">📝</div>
+        <p className="text-white text-2xl font-bold">{attemptsError ? "Could not confirm exam status" : "Pass the final exam first"}</p>
+        <p className="text-gray-400 text-center">{attemptsError ? "Please refresh or contact support before making a payment." : "Pass your course exam to unlock certificate payment."}</p>
+        <button onClick={() => navigate(`/dashboard/exam/${courseId}`)} className="bg-yellow-400 text-black px-8 py-3 rounded-lg font-bold hover:bg-yellow-500">Go to Final Exam</button>
       </div>
     );
   }

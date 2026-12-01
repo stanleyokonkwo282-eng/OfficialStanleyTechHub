@@ -74,6 +74,40 @@ export default function PdfCoursePlayer() {
     enabled: !!user?.email,
   });
 
+  const modules = useMemo(() => {
+    if (!lessonsData?.lessons?.length) {
+      if (!course?.resourcePdfUrl) return [];
+      return [{ moduleNumber: 1, moduleTitle: "Course handbook", moduleDescription: "", lessons: [{
+        moduleNumber: 1, lessonNumber: 1, lessonTitle: course.title || "Course handbook", pdfUrl: course.resourcePdfUrl,
+      }] }];
+    }
+    const acc = {};
+    for (const lesson of lessonsData.lessons) {
+      const key = lesson.moduleNumber;
+      if (!acc[key]) {
+        acc[key] = {
+          moduleNumber: key,
+          moduleTitle: lesson.moduleTitle || `Module ${key}`,
+          moduleDescription: lesson.moduleDescription || "",
+          lessons: [],
+        };
+      }
+      acc[key].lessons.push(lesson);
+    }
+    return Object.values(acc).sort((a, b) => a.moduleNumber - b.moduleNumber);
+  }, [lessonsData, course]);
+
+  const allLessons = useMemo(() => {
+    return modules.flatMap((mod) =>
+      mod.lessons.map((les) => ({
+        ...les,
+        moduleTitle: mod.moduleTitle,
+        resolvedId: les._id || `${les.moduleNumber}-${les.lessonNumber}`,
+      }))
+    );
+  }, [modules]);
+
+
   useEffect(() => {
     if (!allLessons?.length) return;
     if (!resumeData?.lessonId) return;
@@ -107,7 +141,7 @@ export default function PdfCoursePlayer() {
   });
 
     // Persist which handbook lesson is being read (for resume).
-  const persistLesson = (lesson) => {
+  const persistLesson = useCallback((lesson) => {
     if (!lesson?._id || !user?.email) return;
     // Match by _id since sidebar lessons don't have resolvedId (only allLessons items do)
     const index = allLessons.findIndex((l) => String(l._id) === String(lesson._id));
@@ -122,7 +156,7 @@ export default function PdfCoursePlayer() {
           : 0,
       })
       .catch(() => {});
-  };
+  }, [allLessons, axiosSecure, id, user?.email]);
 
   const handleSelectLesson = useCallback(
     (lesson) => {
@@ -131,40 +165,12 @@ export default function PdfCoursePlayer() {
       persistLesson(lesson);
       setSidebarOpen(false);
     },
-    [allLessons, persistLesson]
+    [persistLesson]
   );
 
   function completedLessonsAll(localMap, total) {
     return total > 0 && total <= Object.keys(localMap).length;
   }
-
-  const modules = useMemo(() => {
-    if (!lessonsData?.lessons?.length) return [];
-    const acc = {};
-    for (const lesson of lessonsData.lessons) {
-      const key = lesson.moduleNumber;
-      if (!acc[key]) {
-        acc[key] = {
-          moduleNumber: key,
-          moduleTitle: lesson.moduleTitle || `Module ${key}`,
-          moduleDescription: lesson.moduleDescription || "",
-          lessons: [],
-        };
-      }
-      acc[key].lessons.push(lesson);
-    }
-    return Object.values(acc).sort((a, b) => a.moduleNumber - b.moduleNumber);
-  }, [lessonsData]);
-
-  const allLessons = useMemo(() => {
-    return modules.flatMap((mod) =>
-      mod.lessons.map((les) => ({
-        ...les,
-        moduleTitle: mod.moduleTitle,
-        resolvedId: les._id || `${les.moduleNumber}-${les.lessonNumber}`,
-      }))
-    );
-  }, [modules]);
 
   const currentLesson = useMemo(() => {
     if (!allLessons.length) return null;

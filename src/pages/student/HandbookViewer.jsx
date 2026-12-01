@@ -287,7 +287,7 @@ export default function HandbookViewer() {
         <div className="flex items-center gap-2">
           {htmlBlobUrl && (
             <button
-              onClick={() => window.open(htmlBlobUrl, "_blank")}
+              onClick={() => { iframeRef.current?.requestFullscreen?.().catch(() => {}); }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/10 text-xs font-bold text-zinc-200 transition"
             >
               <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
@@ -442,7 +442,8 @@ export default function HandbookViewer() {
                 srcDoc={htmlContent}
                 title="Handbook Viewport"
                 className="w-full h-full min-h-[600px] border-0 rounded-2xl bg-white"
-                sandbox="allow-scripts allow-same-origin allow-popups"
+                allowFullScreen
+                sandbox="allow-scripts allow-popups"
               />
             ) : documentSource ? (
               <iframe
@@ -450,7 +451,8 @@ export default function HandbookViewer() {
                 src={documentSource}
                 title="Handbook Viewport"
                 className="w-full h-full min-h-[600px] border-0 rounded-2xl bg-white"
-                sandbox="allow-scripts allow-same-origin allow-popups"
+                allowFullScreen
+                sandbox="allow-scripts allow-popups"
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center text-zinc-500">

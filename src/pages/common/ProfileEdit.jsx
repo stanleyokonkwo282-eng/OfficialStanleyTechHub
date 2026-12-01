@@ -33,7 +33,6 @@ export default function ProfileEdit() {
       if (!signature || !token || !expire) {
         throw new Error("Image service is not ready. Paste an image URL instead.");
       }
-      const endpoint = import.meta.env.VITE_IMAGEKIT_URL_ENDPOINT || "https://ik.imagekit.io/jakariya";
       const form = new FormData();
       form.append("file", file);
       form.append("fileName", `profile-${user?.email || Date.now()}.jpg`);
