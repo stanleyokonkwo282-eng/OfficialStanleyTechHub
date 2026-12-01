@@ -65,9 +65,14 @@ export default function TeacherPayout() {
       const res = await axiosSecure.post("/payouts/request", { amount, idempotencyKey }, { skipAuthRedirect: true });
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       clearPendingRequest();
-      toast.success("Payout request submitted! Admin will process it manually.");
+      const status = result?.payout?.status;
+      const message = status === "completed" ? "This payout was already recorded as paid."
+        : status === "rejected" ? "This payout was rejected and its reservation released."
+          : ["settling_paid", "settling_rejected"].includes(status) ? "This payout is being finalized."
+            : "Payout request submitted for manual processing.";
+      toast.info(message);
       setPayoutAmount("");
       refetchEarnings();
     },

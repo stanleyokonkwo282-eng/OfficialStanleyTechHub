@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useState } from "react";
 import { toast } from "react-toastify";
 import Swal from "sweetalert2";
 import HeadTag from "../../components/common/HeadTag";
@@ -11,6 +12,7 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character
 
 export default function AdminManagePayouts() {
   const axiosSecure = useAxiosSecure();
+  const [revealedAccount, setRevealedAccount] = useState(null);
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["admin-payouts"],
     queryFn: async () => {
@@ -111,7 +113,13 @@ export default function AdminManagePayouts() {
                     <td className="text-white">{payout.teacherEmail}</td>
                     <td className="text-white">₦{payout.amount?.toLocaleString()}</td>
                     <td className="text-gray-400">{payout.bankName}</td>
-                    <td className="text-gray-400">****{payout.accountNumber?.slice(-4)}</td>
+                      <td className="text-gray-400">
+                        <span>{revealedAccount === payout._id ? payout.accountNumber : `****${payout.accountNumber?.slice(-4) || ""}`}</span>
+                        {revealedAccount === payout._id && <span className="block text-xs">{payout.accountName}</span>}
+                        <button type="button" onClick={() => setRevealedAccount(revealedAccount === payout._id ? null : payout._id)} className="block text-yellow-400 text-xs underline">
+                          {revealedAccount === payout._id ? "Hide bank details" : "Show bank details"}
+                        </button>
+                      </td>
                     <td>
                       <span className={`badge ${
                         payout.status === "completed" ? "badge-success" :

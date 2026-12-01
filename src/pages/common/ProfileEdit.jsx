@@ -7,6 +7,7 @@ import HeadTag from "../../components/common/HeadTag";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
+import handleUpload from "../../utils/ImageUploadApi";
 
 export default function ProfileEdit() {
   const { user, setUser, isUserLoading } = useAuth();
@@ -18,57 +19,39 @@ export default function ProfileEdit() {
   const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please choose an image file.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Image must be under 5MB.");
+    if (uploading || isSubmitting) return;
+    if (!["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      toast.error("Choose a JPEG, PNG, WEBP or GIF image under 5 MB.");
+      e.target.value = "";
       return;
     }
     try {
       setUploading(true);
-      const sigRes = await axiosSecure.get("/get-ik-signature");
-      const { signature, token, expire, publicKey } = sigRes.data || {};
-      if (!signature || !token || !expire) {
-        throw new Error("Image service is not ready. Paste an image URL instead.");
-      }
-      const form = new FormData();
-      form.append("file", file);
-      form.append("fileName", `profile-${user?.email || Date.now()}.jpg`);
-      form.append("folder", "creators-hub-academy/profiles");
-      form.append("publicKey", publicKey);
-      form.append("signature", signature);
-      form.append("expire", String(expire));
-      form.append("token", token);
-      const uploadRes = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
-        method: "POST",
-        body: form,
-      });
-      const uploadData = await uploadRes.json();
-      if (!uploadRes.ok || !uploadData?.url) {
-        throw new Error(uploadData?.message || "Upload failed.");
-      }
-      setPreviewUrl(uploadData.url);
-      setUser((prev) => ({ ...prev, photoURL: uploadData.url }));
-      // persist immediately so dashboard shows it everywhere
+      const uploadedUrl = await handleUpload(file);
+      // Do not report success before the account update succeeds, or a save
+      // of the old form value could silently revert the uploaded picture.
       await axiosSecure.patch(`/users/${encodeURIComponent(user?.email)}`, {
-        photoURL: uploadData.url,
+        photoURL: uploadedUrl,
         displayName: user?.displayName || user?.name,
         name: user?.name || user?.displayName,
-      }).catch(() => {});
+      });
+      setPreviewUrl(uploadedUrl);
+      setValue("photoURL", uploadedUrl, { shouldDirty: true });
+      setUser((prev) => ({ ...prev, photoURL: uploadedUrl }));
       toast.success("Profile picture uploaded!");
     } catch (err) {
       console.error("Photo upload error:", err);
-      toast.error(err.message || "Failed to upload picture.");
+      toast.error(err?.response?.data?.message || err.message || "Failed to upload picture.");
     } finally {
       setUploading(false);
+      e.target.value = "";
     }
   };
 
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors },
   } = useForm({
     defaultValues: {
@@ -138,7 +121,7 @@ export default function ProfileEdit() {
                   >
                     <FaCamera />
                   </label>
-                  <input id="photoUpload" type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
+                  <input id="photoUpload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploading || isSubmitting} className="hidden" onChange={handlePhotoUpload} />
                 </div>
                 <p className="text-gray-400 text-sm">
                   {uploading ? "Uploading picture…" : "Click the camera icon to upload a picture, or paste a URL below"}
@@ -146,7 +129,7 @@ export default function ProfileEdit() {
                 <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-zinc-800 text-white text-sm font-semibold hover:bg-zinc-700 cursor-pointer transition">
                   <FaUpload />
                   {uploading ? "Uploading…" : "Upload Picture"}
-                  <input type="file" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={uploading || isSubmitting} className="hidden" onChange={handlePhotoUpload} />
                 </label>
               </div>
 
@@ -217,7 +200,7 @@ export default function ProfileEdit() {
               {/* Submit */}
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || uploading}
                 className="w-full bg-yellow-400 text-black font-medium py-2 rounded-md hover:bg-yellow-500 transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isSubmitting ? "Saving..." : "Save Changes"}
