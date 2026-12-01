@@ -13,6 +13,7 @@ export default function ChatPlans() {
   const navigate = useNavigate();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
   const [reference, setReference] = useState("");
   const busyRef = useRef(false);
 
@@ -39,12 +40,28 @@ export default function ChatPlans() {
     }
   };
 
+  const findRecentPurchases = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy("find"); setRecoveryMessage("");
+    try {
+      const response = await axiosSecure.post("/forum/topup/recover", {}, { timeout: 30000, skipAuthRedirect: true });
+      if (!response.data?.success) throw new Error(response.data?.message || "Could not check recent purchases.");
+      setRecoveryMessage(response.data.message || "Recent purchases checked. Please do not pay again.");
+      if (response.data.verifiedPurchases) await refresh();
+    } catch (err) {
+      const detail = err.response?.status === 404
+        ? "The recent-purchase check is temporarily unavailable. You can enter your original transaction reference below or contact support; please do not pay again."
+        : err.response?.data?.message || err.response?.data?.error || "Could not check recent purchases. Please try later or contact support; do not pay again.";
+      setRecoveryMessage(detail);
+    } finally { busyRef.current = false; setBusy(""); }
+  };
+
   const restore = async (event) => {
     event.preventDefault();
     const value = reference.trim();
-    if (!value || value.length > 200) { setMessage("Enter the payment reference from your Paystack receipt."); return; }
+    if (!value || value.length > 200) { setRecoveryMessage("Enter the original Paystack checkout transaction reference."); return; }
     if (busyRef.current) return;
-    busyRef.current = true; setBusy("restore"); setMessage("");
+    busyRef.current = true; setBusy("restore"); setRecoveryMessage("");
     try {
       const response = await axiosSecure.get(`/forum/topup/verify/${encodeURIComponent(value)}`, { timeout: 20000, skipAuthRedirect: true });
       if (!response.data?.success) throw new Error(response.data?.message || "Could not verify this payment.");
@@ -52,9 +69,9 @@ export default function ChatPlans() {
       if (result?.allowed) {
         toast.success(response.data.message || "Your payment was verified.");
         navigate("/dashboard/chat-forum", { replace: true });
-      } else setMessage("Your payment was verified, but access could not be refreshed. Please retry; do not pay again.");
+      } else setRecoveryMessage("Your payment was verified, but access could not be refreshed. Please retry; do not pay again.");
     } catch (err) {
-      setMessage(err.response?.data?.message || err.response?.data?.error || err.message || "Payment could not be verified. If you were charged, contact support before paying again.");
+      setRecoveryMessage(err.response?.data?.message || err.response?.data?.error || err.message || "Payment could not be verified. If you were charged, contact support before paying again.");
     } finally { busyRef.current = false; setBusy(""); }
   };
 
@@ -120,7 +137,10 @@ export default function ChatPlans() {
 
           <section className="mt-8 rounded-3xl border border-white/10 bg-zinc-900/60 p-6 sm:p-7">
             <h2 className="text-lg font-bold">Already bought a chat pack?</h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">If you were charged, enter the reference from your Paystack receipt to verify the purchase for this account. This also works if an administrator has since granted you free teacher access. Please don’t pay twice.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">Sign in to the Academy account used at checkout. You can check its recent purchases without paying again; only a verified payment for this account can be credited. This also works after a free teacher grant.</p>
+            <button type="button" onClick={findRecentPurchases} disabled={!!busy || loading} className="mt-4 rounded-xl bg-amber-400 px-5 py-3 text-sm font-black text-black hover:bg-amber-300 disabled:opacity-50">{busy === "find" ? "Checking recent purchases…" : "Find my recent purchases"}</button>
+            {recoveryMessage && <p role="status" aria-live="polite" className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm leading-6 text-amber-100">{recoveryMessage}</p>}
+            <p className="mt-4 text-sm text-zinc-400">Or enter the original Paystack checkout transaction reference below.</p>
             <form onSubmit={restore} className="mt-4 flex flex-col gap-3 sm:flex-row">
               <label className="sr-only" htmlFor="chat-payment-reference">Paystack payment reference</label>
               <input id="chat-payment-reference" value={reference} onChange={(event) => setReference(event.target.value)} maxLength={200} placeholder="Paystack payment reference" autoComplete="off" className="min-w-0 flex-1 rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-amber-400" />
