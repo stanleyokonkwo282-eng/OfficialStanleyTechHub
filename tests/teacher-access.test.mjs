@@ -29,6 +29,8 @@ test("old backend responses retain expiry checks and identify historical free gr
 test("recorded payments and explicit rejections require review rather than another payment", () => {
   assert.equal(needsTeacherReview({ active: false, source: null }, paid, "pending", now), true);
   assert.equal(needsTeacherReview({ active: false, source: null }, null, "rejected", now), true);
+  assert.equal(needsTeacherReview({ active: false, source: null, reviewRequired: true }, null, "pending", now), true);
+  assert.equal(needsTeacherReview({ active: false, source: null, reviewRequired: false }, null, "pending", now), false);
   assert.equal(needsTeacherReview({ active: false, source: null }, { ...paid, endDate: "2025-01-01" }, "approved", now), false);
   assert.equal(needsTeacherReview({ active: false, source: null }, { ...paid, paystackReference: "ADMIN-FREE-old", amount: 0 }, "pending", now), false);
   assert.equal(needsTeacherReview({ active: true, source: "admin_grant" }, paid, "approved", now), false);

@@ -19,7 +19,7 @@ export function readTeacherAccess(access, subscription, now = Date.now()) {
 // record or an administrator explicitly rejected teacher access.
 export function needsTeacherReview(access, subscription, status, now = Date.now()) {
   if (readTeacherAccess(access, subscription, now).active) return false;
-  if (status === "rejected") return true;
+  if (access?.reviewRequired === true || status === "rejected") return true;
   const recordedPlan = readTeacherAccess(null, subscription, now).active &&
     !String(subscription?.paystackReference || "").startsWith("ADMIN-FREE-");
   return !!access && recordedPlan;

@@ -108,10 +108,12 @@ const BeTeacher = () => {
         window.location.href = data.authorizationUrl;
       } else if (data?.success && data?.qaBypass) {
         setSubscription(data.subscription || null);
-        setTeacherAccess({ active: true, source: "subscription" });
+        const needsApproval = data.approvalRequired === true;
+        setTeacherAccess(needsApproval ? { active: false, source: null, reviewRequired: true } : { active: true, source: "subscription" });
         await reloadAuthUser?.();
         await refreshForumAccess();
-        Swal.fire({ title: "Teacher access activated", text: data.message, icon: "success", background: "#18181b", color: "#fff", confirmButtonColor: "#facc15" });
+        setCheckAttempt((n) => n + 1);
+        Swal.fire({ title: needsApproval ? "Administrator review needed" : "Teacher access activated", text: data.message, icon: needsApproval ? "warning" : "success", background: "#18181b", color: "#fff", confirmButtonColor: "#facc15" });
       } else {
         Swal.fire({
           title: "Payment initialization failed",
