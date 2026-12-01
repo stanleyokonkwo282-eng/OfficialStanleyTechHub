@@ -5,6 +5,10 @@ import HeadTag from "../../components/common/HeadTag";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[character]);
+
 export default function AdminManagePayouts() {
   const axiosSecure = useAxiosSecure();
   const { data, isLoading, refetch } = useQuery({
@@ -16,8 +20,8 @@ export default function AdminManagePayouts() {
   });
 
   const processMutation = useMutation({
-    mutationFn: async ({ id, action, notes }) => {
-      const res = await axiosSecure.post(`/payouts/${id}/process`, { action, notes });
+    mutationFn: async ({ id, action, notes, manualConfirmed }) => {
+      const res = await axiosSecure.post(`/payouts/${id}/process`, { action, notes, manualConfirmed });
       return res.data;
     },
     onSuccess: () => {
@@ -30,37 +34,40 @@ export default function AdminManagePayouts() {
   });
 
   const handleProcess = (payout) => {
+    const continuing = payout.status === "settling_paid" ? "approve" : payout.status === "settling_rejected" ? "reject" : null;
+    const choices = continuing === "approve"
+      ? '<option value="approve">Resume recording a transfer already made</option>'
+      : continuing === "reject"
+        ? '<option value="reject">Resume rejection</option>'
+        : '<option value="approve">Record transfer already made</option><option value="reject">Reject and release reservation</option>';
     Swal.fire({
-      title: "Process Payout",
+      title: "Review Payout",
       html: `
         <div class="text-left">
-          <p class="mb-2">Teacher: <strong>${payout.teacherEmail}</strong></p>
-          <p class="mb-2">Amount: <strong>₦${payout.amount?.toLocaleString()}</strong></p>
-          <p class="mb-2">Bank: <strong>${payout.bankName}</strong></p>
-          <p class="mb-4">Account: <strong>****${payout.accountNumber?.slice(-4)}</strong></p>
-          <select id="payout-action" class="select select-bordered w-full bg-zinc-900 border-zinc-700 text-white">
-            <option value="approve">Approve & Transfer</option>
-            <option value="reject">Reject</option>
-          </select>
+          <p class="mb-2">Teacher: <strong>${escapeHtml(payout.teacherEmail)}</strong></p>
+          <p class="mb-2">Amount: <strong>₦${escapeHtml(Number(payout.amount || 0).toLocaleString())}</strong></p>
+          <p class="mb-2">Bank: <strong>${escapeHtml(payout.bankName)}</strong></p>
+          <p class="mb-3">Account: <strong>****${escapeHtml(String(payout.accountNumber || "").slice(-4))}</strong></p>
+          <p class="mb-4 text-amber-300">This app does not send a bank transfer. Only record a payment after you have sent it outside the app.</p>
+          <select id="payout-action" class="select select-bordered w-full bg-zinc-900 border-zinc-700 text-white">${choices}</select>
         </div>
       `,
       showCancelButton: true,
-      confirmButtonText: "Submit",
-      background: "#18181b",
-      color: "#fff",
-      confirmButtonColor: "#facc15",
-      cancelButtonColor: "#3f3f46",
-      preConfirm: () => {
-        const action = document.getElementById("payout-action")?.value;
-        if (!action) {
-          Swal.showValidationMessage("Please select an action");
-        }
-        return action;
-      },
-    }).then((result) => {
-      if (result.isConfirmed) {
-        processMutation.mutate({ id: payout._id, action: result.value });
+      confirmButtonText: "Continue",
+      background: "#18181b", color: "#fff", confirmButtonColor: "#facc15", cancelButtonColor: "#3f3f46",
+      preConfirm: () => document.getElementById("payout-action")?.value,
+    }).then(async (result) => {
+      if (!result.isConfirmed || !result.value) return;
+      if (result.value === "approve") {
+        const confirmation = await Swal.fire({
+          title: "Already transferred?",
+          text: "Confirm you already sent this payout outside the app. This action will not send money.",
+          icon: "warning", showCancelButton: true, confirmButtonText: "Yes, record manual payment",
+          background: "#18181b", color: "#fff", confirmButtonColor: "#facc15", cancelButtonColor: "#3f3f46",
+        });
+        if (!confirmation.isConfirmed) return;
       }
+      processMutation.mutate({ id: payout._id, action: result.value, manualConfirmed: result.value === "approve" });
     });
   };
 
@@ -77,7 +84,8 @@ export default function AdminManagePayouts() {
         noindex
       />
       <div className="p-6 bg-black text-white min-h-screen">
-        <h2 className="text-3xl font-bold text-yellow-400 mb-6">Teacher Payouts</h2>
+        <h2 className="text-3xl font-bold text-yellow-400 mb-2">Teacher Payouts</h2>
+        <p className="text-gray-400 text-sm mb-6">Transfers are manual. Record them only after payment; legacy requests require a balance review.</p>
 
         {payouts.length === 0 ? (
           <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-8 text-center">
@@ -117,17 +125,17 @@ export default function AdminManagePayouts() {
                     </td>
                     <td className="text-gray-400">{new Date(payout.createdAt).toLocaleDateString()}</td>
                     <td>
-                      {payout.status === "pending" && (
-                        <button
-                          onClick={() => handleProcess(payout)}
-                          className="btn btn-xs bg-yellow-400 text-black hover:bg-yellow-500 border-none"
-                        >
-                          Process
+                      {payout.accountingVersion !== 2 && ["pending", "processing"].includes(payout.status) ? (
+                        <span className="text-amber-400 text-xs">Legacy: review balance and transfer</span>
+                      ) : payout.accountingVersion === 2 && ["pending", "settling_paid", "settling_rejected"].includes(payout.status) ? (
+                        <button disabled={processMutation.isPending} onClick={() => handleProcess(payout)} className="btn btn-xs bg-yellow-400 text-black hover:bg-yellow-500 border-none">
+                          {payout.status === "pending" ? "Review" : "Resume"}
                         </button>
-                      )}
-                      {payout.status === "processing" && (
+                      ) : payout.status === "reserving" ? (
+                        <span className="text-amber-400 text-xs">Balance check: retry request</span>
+                      ) : payout.status === "processing" ? (
                         <span className="text-gray-400 text-xs">Processing...</span>
-                      )}
+                      ) : null}
                     </td>
                   </tr>
                 ))}

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import Swal from "sweetalert2";
 import HeadTag from "../../components/common/HeadTag";
@@ -12,6 +12,21 @@ export default function TeacherPayout() {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
   const [payoutAmount, setPayoutAmount] = useState("");
+  const [pendingRequest, setPendingRequest] = useState(null);
+  const payoutStorageKey = `academy:payout-pending:${user?.uid || user?.email || ""}`;
+  useEffect(() => {
+    if (!user?.email) { setPendingRequest(null); return; }
+    try {
+      const saved = JSON.parse(localStorage.getItem(payoutStorageKey) || "null");
+      setPendingRequest(saved);
+      if (saved?.amount) setPayoutAmount(String(saved.amount));
+    } catch { setPendingRequest(null); }
+  }, [payoutStorageKey, user?.email]);
+
+  const clearPendingRequest = () => {
+    try { localStorage.removeItem(payoutStorageKey); } catch { /* Storage may be unavailable. */ }
+    setPendingRequest(null);
+  };
 
   const { data: earningsData, isLoading: earningsLoading, refetch: refetchEarnings } = useQuery({
     queryKey: ["teacher-earnings"],
@@ -46,17 +61,21 @@ export default function TeacherPayout() {
   });
 
   const requestPayoutMutation = useMutation({
-    mutationFn: async (amount) => {
-      const res = await axiosSecure.post("/payouts/request", { amount });
+    mutationFn: async ({ amount, idempotencyKey }) => {
+      const res = await axiosSecure.post("/payouts/request", { amount, idempotencyKey }, { skipAuthRedirect: true });
       return res.data;
     },
     onSuccess: () => {
-      toast.success("Payout request submitted! Admin will process it soon.");
+      clearPendingRequest();
+      toast.success("Payout request submitted! Admin will process it manually.");
       setPayoutAmount("");
       refetchEarnings();
     },
     onError: (error) => {
-      toast.error(error?.response?.data?.message || "Failed to request payout");
+      // A 400 is rejected before any reservation. Network and other failures
+      // remain tied to the same retry key until the server confirms the result.
+      if (error?.response?.status === 400) clearPendingRequest();
+      toast.error(error?.response?.data?.message || "Payout status is uncertain. Retry this same request or contact support.");
     },
   });
 
@@ -74,14 +93,19 @@ export default function TeacherPayout() {
 
   const handleRequestPayout = () => {
     const amount = parseFloat(payoutAmount);
-    if (!amount || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7) {
       toast.error("Please enter a valid amount");
+      return;
+    }
+
+    if (pendingRequest && Number(pendingRequest.amount) !== amount) {
+      toast.error("A previous payout request needs confirmation. Retry the same amount or contact support before submitting another.");
       return;
     }
 
     Swal.fire({
       title: "Request Payout?",
-      text: `You are requesting ₦${amount.toLocaleString()}. This will be processed by admin.`,
+      text: `You are requesting ₦${amount.toLocaleString()}. The admin will process it manually.`,
       icon: "question",
       showCancelButton: true,
       confirmButtonText: "Yes, request payout",
@@ -92,7 +116,17 @@ export default function TeacherPayout() {
       cancelButtonColor: "#3f3f46",
     }).then((result) => {
       if (result.isConfirmed) {
-        requestPayoutMutation.mutate(amount);
+        try {
+          const idempotencyKey = pendingRequest?.idempotencyKey || globalThis.crypto.randomUUID();
+          const request = { amount, idempotencyKey };
+          // Persist BEFORE sending so a timeout or refresh cannot create a new
+          // request key and reserve funds a second time.
+          localStorage.setItem(payoutStorageKey, JSON.stringify(request));
+          setPendingRequest(request);
+          requestPayoutMutation.mutate(request);
+        } catch {
+          toast.error("Payout retry protection is unavailable in this browser. Please enable storage and try again.");
+        }
       }
     });
   };
@@ -186,8 +220,8 @@ export default function TeacherPayout() {
                     defaultValue={payoutInfo.payoutMethod || "bank_transfer"}
                     className="select select-bordered w-full bg-zinc-900 border-zinc-700 text-white"
                   >
-                    <option value="bank_transfer">Bank Transfer</option>
-                    <option value="paystack_transfer">Paystack Transfer</option>
+                    <option value="bank_transfer">Bank Transfer (manual processing)</option>
+                    <option value="paystack_transfer">Paystack Transfer (manual review)</option>
                   </select>
                 </div>
                 <button
@@ -206,6 +240,8 @@ export default function TeacherPayout() {
               <p className="text-gray-400 text-sm mb-4">
                 Available balance: <span className="text-green-400 font-bold">₦{earnings.availableBalance.toLocaleString()}</span>
               </p>
+              <p className="text-gray-500 text-xs mb-4">Payouts are sent manually by the admin; the app does not initiate bank transfers.</p>
+              {pendingRequest && <p className="text-amber-400 text-xs mb-4">Previous request awaiting confirmation: ₦{Number(pendingRequest.amount).toLocaleString()}. Retry the same request; do not submit a different one yet.</p>}
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-300 mb-1">Amount (₦)</label>

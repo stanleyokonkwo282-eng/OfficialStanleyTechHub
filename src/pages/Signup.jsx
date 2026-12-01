@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { FaCamera, FaEye, FaEyeSlash, FaImage, FaLock, FaMailBulk, FaUser } from "react-icons/fa";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -54,7 +54,9 @@ export default function Signup() {
   const { userSignup, setUser, updateUserProfile, reloadAuthUser, isUserLoading } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [photoPreview, setPhotoPreview] = useState("");
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoFile, setPhotoFile] = useState(null);
+  const localPreviewRef = useRef("");
+  useEffect(() => () => { if (localPreviewRef.current) URL.revokeObjectURL(localPreviewRef.current); }, []);
   const fileInputRef = useRef(null);
 
   const {
@@ -72,32 +74,19 @@ export default function Signup() {
   const watchedPhotoURL = watch("photoURL", "");
   const strength = getPasswordStrength(watchedPassword || "");
 
-  const handlePhotoFile = async (e) => {
+  const handlePhotoFile = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!ACCEPTED_IMAGE_TYPES.includes(file.type) && !file.type.startsWith("image/")) {
-      toast.error("Please choose a JPEG, PNG, WEBP or GIF image.");
+    if (!ACCEPTED_IMAGE_TYPES.includes(file.type) || file.size > MAX_IMAGE_SIZE) {
+      toast.error("Choose a JPEG, PNG, WEBP or GIF image under 5 MB.");
+      e.target.value = "";
       return;
     }
-    if (file.size > MAX_IMAGE_SIZE) {
-      toast.error("Image must be under 5MB.");
-      return;
-    }
-    // Instant local preview
-    const localUrl = URL.createObjectURL(file);
-    setPhotoPreview(localUrl);
-    try {
-      setUploadingPhoto(true);
-      const uploadedUrl = await handleUpload(file);
-      setValue("photoURL", uploadedUrl, { shouldValidate: true });
-      setPhotoPreview(uploadedUrl);
-      toast.success("Photo uploaded! It will be saved with your account.");
-    } catch (err) {
-      console.error("Signup photo upload failed:", err);
-      toast.error(err?.message || "Photo upload failed. You can paste an image URL instead.");
-    } finally {
-      setUploadingPhoto(false);
-    }
+    if (localPreviewRef.current) URL.revokeObjectURL(localPreviewRef.current);
+    localPreviewRef.current = URL.createObjectURL(file);
+    setPhotoFile(file);
+    setValue("photoURL", "", { shouldValidate: true });
+    setPhotoPreview(localPreviewRef.current);
   };
 
   const signupMutation = useMutation({
@@ -105,11 +94,17 @@ export default function Signup() {
       const name = String(data.name || "").trim();
       const email = String(data.email || "").trim().toLowerCase();
       const password = String(data.password || "");
-      const photoURL = String(data.photoURL || photoPreview || "").trim();
+      let photoURL = String(data.photoURL || "").trim();
       if (!name) throw new Error("Please enter your full name.");
       if (!email) throw { code: "auth/missing-email" };
       if (password.length < 6) throw { code: "auth/weak-password" };
       const userCredential = await userSignup(email, password); // Create user on firebase
+      // The file stays local until Firebase has created the account. Upload
+      // failure is non-blocking and the user can add a photo later.
+      if (photoFile) {
+        try { photoURL = await handleUpload(photoFile, userCredential.user); }
+        catch { toast.warn("Account created, but the photo could not be uploaded. Add it later from your profile."); }
+      }
       // Photo is optional — never let a bad URL block account creation.
       try {
         await updateUserProfile(userCredential.user, name, photoURL || null); // Update user profile on firebase
@@ -154,6 +149,8 @@ export default function Signup() {
       }
       reset();
       setPhotoPreview("");
+      setPhotoFile(null);
+      if (localPreviewRef.current) { URL.revokeObjectURL(localPreviewRef.current); localPreviewRef.current = ""; }
       toast.success("Signup successful! Welcome to Creators Hub Academy 🎉");
       if (location.state?.from) {
         navigate(location.state.from);
@@ -299,20 +296,16 @@ export default function Signup() {
                       <FaCamera className="text-xl" />
                     </div>
                   )}
-                  {uploadingPhoto && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-[10px] font-bold text-yellow-300">
-                      UPLOADING…
-                    </div>
-                  )}
+
                 </div>
                 <div className="flex-1 space-y-2">
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={uploadingPhoto || signupMutation.isPending}
+                    disabled={signupMutation.isPending}
                     className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-semibold text-white transition hover:border-yellow-400 disabled:opacity-50"
                   >
-                    {uploadingPhoto ? "Uploading…" : "Upload image (JPEG, PNG, WEBP, GIF)"}
+                    Choose image (uploaded after signup)
                   </button>
                   <input
                     ref={fileInputRef}
@@ -326,7 +319,11 @@ export default function Signup() {
                     <input
                       type="url"
                       {...register("photoURL", {
-                        onChange: (e) => setPhotoPreview(e.target.value),
+                        onChange: (e) => {
+                          setPhotoFile(null);
+                          if (localPreviewRef.current) { URL.revokeObjectURL(localPreviewRef.current); localPreviewRef.current = ""; }
+                          setPhotoPreview(e.target.value);
+                        },
                       })}
                       placeholder="...or paste photo URL"
                       className="w-full outline-none bg-transparent text-white placeholder-gray-500 text-sm"
@@ -358,9 +355,9 @@ export default function Signup() {
             <button
               type="submit"
               className="w-full bg-yellow-400 text-black font-medium py-2 rounded-md hover:bg-yellow-500 transition duration-300 disabled:opacity-50"
-              disabled={signupMutation.isPending || uploadingPhoto}
+              disabled={signupMutation.isPending}
             >
-              {uploadingPhoto ? "Uploading photo..." : signupMutation.isPending ? "Creating account..." : "Sign Up"}
+              {signupMutation.isPending ? "Creating account..." : "Sign Up"}
             </button>
           </form>
 

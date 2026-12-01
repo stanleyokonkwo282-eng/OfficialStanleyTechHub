@@ -1,3 +1,5 @@
+import { getAuth } from "firebase/auth";
+
 async function uploadPdf(pdfFile) {
   if (!pdfFile) {
     throw new Error("No PDF file provided");
@@ -10,8 +12,12 @@ async function uploadPdf(pdfFile) {
   const formData = new FormData();
   formData.append("pdf", pdfFile);
 
+  const user = getAuth().currentUser;
+  if (!user) throw new Error("Please sign in before uploading a PDF.");
+  const token = await user.getIdToken();
   const res = await fetch(`${import.meta.env.VITE_BASE_URL}/upload/pdf`, {
     method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
     body: formData,
   });
 
