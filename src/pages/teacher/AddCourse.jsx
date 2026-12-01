@@ -371,7 +371,7 @@ export default function AddCourse() {
                 <div className="border-2 border-dashed border-zinc-700 rounded-lg p-4 hover:border-yellow-400 transition-colors">
                   <input type="file" accept=".html,.htm,text/html" onChange={(e) => setHtmlFile(e.target.files[0])}
                     className="w-full text-gray-400 text-sm file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-yellow-400 file:text-black hover:file:bg-yellow-500 file:cursor-pointer cursor-pointer" />
-                  <p className="text-zinc-500 text-xs mt-2">{htmlFile ? htmlFile.name : "Select an HTML file (.html or .htm). Stored on ImageKit."}</p>
+                  <p className="text-zinc-500 text-xs mt-2">{htmlFile ? htmlFile.name : "Select an HTML file (.html or .htm). Stored with the course when saved."}</p>
                 </div>
                 <p className="text-zinc-600 text-xs mt-2">— or —</p>
                 <input type="url" {...register("resourceUrl")} placeholder="https://example.com/course-page.html"

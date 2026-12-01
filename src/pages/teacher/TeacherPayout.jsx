@@ -141,6 +141,7 @@ export default function TeacherPayout() {
   const earnings = earningsData?.earnings || { totalEarnings: 0, availableBalance: 0, pendingPayout: 0 };
   const payoutInfo = payoutInfoData?.payoutInfo || {};
   const transactions = earningsData?.transactions || [];
+  const recentPayouts = earningsData?.recentPayouts || [];
 
   return (
     <>
@@ -272,6 +273,22 @@ export default function TeacherPayout() {
                 )}
               </div>
             </div>
+          </div>
+
+          <div className="mt-8 bg-zinc-950 border border-zinc-800 rounded-2xl p-6">
+            <h3 className="text-xl font-bold text-white mb-2">Recent Payout Requests</h3>
+            <p className="text-gray-400 text-xs mb-4">Check these before submitting another request. If a transfer is uncertain, contact support rather than requesting it again.</p>
+            {recentPayouts.length === 0 ? <p className="text-gray-400 text-sm">No payout requests yet.</p> : (
+              <div className="overflow-x-auto"><table className="w-full text-sm">
+                <thead><tr className="border-b border-zinc-800 text-gray-400"><th className="text-left py-2">Date</th><th className="text-left py-2">Amount</th><th className="text-left py-2">Bank</th><th className="text-left py-2">Status</th></tr></thead>
+                <tbody>{recentPayouts.map(payout => <tr key={payout._id} className="border-b border-zinc-800/50">
+                  <td className="py-3 text-gray-300">{new Date(payout.createdAt).toLocaleDateString()}</td>
+                  <td className="py-3 text-white">₦{payout.amount?.toLocaleString()}</td>
+                  <td className="py-3 text-gray-300">{payout.bankName} ****{String(payout.accountNumber || "").slice(-4)}</td>
+                  <td className="py-3 text-yellow-400">{payout.status}</td>
+                </tr>)}</tbody>
+              </table></div>
+            )}
           </div>
 
           {/* Recent Transactions */}
