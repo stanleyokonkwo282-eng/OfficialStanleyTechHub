@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fetchOwnAccountProfile, registerGoogleAccount } from "../src/utils/accountProfile.js";
+import { fetchOwnAccountProfile, registerGoogleAccount, registerVerifiedAccount } from "../src/utils/accountProfile.js";
 
 const firebaseUser = {
-  email: "person+tag@example.test", displayName: "Example", photoURL: "https://example.test/photo.png",
+  email: "person+tag@example.test", emailVerified: true, displayName: "Example", photoURL: "https://example.test/photo.png",
   getIdToken: async () => "fake-firebase-token",
 };
 
@@ -34,6 +34,25 @@ test("missing identity, token failures and missing tokens never make an anonymou
   await assert.rejects(() => fetchOwnAccountProfile(http, "https://api.example.test", { ...firebaseUser, getIdToken: async () => "" }));
   await assert.rejects(() => registerGoogleAccount(http, "https://api.example.test", { ...firebaseUser, getIdToken: async () => { throw new Error("offline"); } }));
   assert.equal(calls, 0);
+});
+
+test("unverified email never sends a protected profile or registration request", async () => {
+  let calls = 0;
+  const http = { get: async () => { calls++; }, post: async () => { calls++; } };
+  const unverified = { ...firebaseUser, emailVerified: false };
+  await assert.rejects(() => fetchOwnAccountProfile(http, "https://api.example.test", unverified), { code: "EMAIL_VERIFICATION_REQUIRED" });
+  await assert.rejects(() => registerVerifiedAccount(http, "https://api.example.test", unverified), { code: "EMAIL_VERIFICATION_REQUIRED" });
+  assert.equal(calls, 0);
+});
+
+test("registration uses the verified token's email and retains safe signup details", async () => {
+  let request;
+  const http = { post: async (...args) => { request = args; return { data: {} }; } };
+  await registerVerifiedAccount(http, "https://api.example.test", firebaseUser,
+    { email: "other@example.test", name: "Student", phone: "01234", bio: "Example", referralCode: "SYNTHETIC", role: "admin" });
+  assert.equal(request[1].email, firebaseUser.email); assert.equal(request[1].name, "Student");
+  assert.equal(request[1].phone, "01234"); assert.equal(request[1].referralCode, "SYNTHETIC");
+  assert.equal(request[1].role, undefined);
 });
 
 test("a server error does not trigger an unauthenticated fallback", async () => {

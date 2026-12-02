@@ -9,9 +9,8 @@ import GoogleLogo from "../assets/icons/google.svg";
 import HeadTag from "../components/common/HeadTag";
 import LoaderDotted from "../components/common/LoaderSpinner";
 import useAuth from "../hooks/useAuth";
-import useAxiosSecure from "../hooks/useAxiosSecure";
 import { canUse } from "../utils/cookieConsent";
-import { authReturnFromSearch, clearAuthReturnPath, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
+import { authReturnFromSearch, authReturnSearch, clearAuthReturnPath, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
 
 const rememberedEmail = () => {
   try { return canUse("preferences") ? localStorage.getItem("chub_remember_email") || "" : ""; }
@@ -77,11 +76,10 @@ const _legacyErrorMap = {
 void _legacyErrorMap;
 
 export default function Login() {
-  const { user, setUser, isUserLoading, userLogin, loginWithGoogle, sendResetEmail } =
+  const { user, firebaseUser: authSession, isUserLoading, userLogin, loginWithGoogle, reloadAuthUser, sendResetEmail } =
     useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const axiosSecure = useAxiosSecure();
   const returnPath = safeAuthReturnPath(location.state?.from) || authReturnFromSearch(location.search) || readAuthReturnPath();
 
   // onAuthStateChanged can finish before the login mutation's onSuccess. Use
@@ -124,24 +122,16 @@ export default function Login() {
       } catch {
         /* storage unavailable — non-blocking */
       }
-      // Merge the Mongo database profile (role, points, referral code, etc.)
-      // with the Firebase user so the dashboard is fully populated immediately.
-      // NOTE: backend GET /users/:email returns { success, data: {...} },
-      // NOT the user object at the top level — unwrap correctly.
-      try {
-        const res = await axiosSecure.get(`/users/${encodeURIComponent(firebaseUser.email)}`);
-        const dbProfile = res.data?.data || res.data || {};
-        const merged = {
-          ...firebaseUser,
-          ...dbProfile,
-          email: firebaseUser.email,
-          displayName: firebaseUser.displayName || dbProfile.name || dbProfile.displayName,
-          photoURL: firebaseUser.photoURL || dbProfile.photoURL || dbProfile.image,
-        };
-        setUser(merged);
-      } catch (err) {
-        console.error("Failed to fetch Mongo user after login:", err);
-        setUser(firebaseUser);
+      if (firebaseUser.emailVerified !== true) {
+        rememberAuthReturnPath(returnPath);
+        navigate({ pathname: "/verify-email", search: authReturnSearch(returnPath) }, { replace: true });
+        return;
+      }
+      const account = await reloadAuthUser();
+      if (!account) {
+        rememberAuthReturnPath(returnPath);
+        navigate({ pathname: "/verify-email", search: authReturnSearch(returnPath) }, { replace: true });
+        return;
       }
       const displayName = firebaseUser?.displayName || firebaseUser?.email?.split("@")[0] || "there";
       toast.success(`Welcome back, ${displayName}! 👋 Your dashboard is ready.`, {
@@ -168,10 +158,21 @@ export default function Login() {
       const result = await loginWithGoogle();
       return result;
     },
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       // Redirect fallback: page is about to navigate away — just inform.
       if (result && typeof result.catch === "function") return;
       if (result?.user) {
+        if (result.user.emailVerified !== true) {
+          rememberAuthReturnPath(returnPath);
+          navigate({ pathname: "/verify-email", search: authReturnSearch(returnPath) }, { replace: true });
+          return;
+        }
+        const account = await reloadAuthUser();
+        if (!account) {
+          rememberAuthReturnPath(returnPath);
+          navigate({ pathname: "/verify-email", search: authReturnSearch(returnPath) }, { replace: true });
+          return;
+        }
         clearAuthReturnPath();
         toast.success(`Welcome${result.user.displayName ? `, ${result.user.displayName}` : ""}! 👋`);
         navigate(returnPath || "/dashboard");
@@ -228,6 +229,7 @@ export default function Login() {
   if (isUserLoading) return <LoaderDotted />;
 
   if (user) return <Navigate to={returnPath || "/"} replace />;
+  if (authSession) return <Navigate to={{ pathname: "/verify-email", search: authReturnSearch(returnPath) }} replace />;
 
   return (
     <>
@@ -381,8 +383,8 @@ export default function Login() {
               <p className="mt-6 text-center text-sm text-slate-400">
                 Don't have an account?{" "}
                 <Link
-                  to="/signup"
-                  state={{ from: location.state?.from || "/" }}
+                  to={{ pathname: "/signup", search: authReturnSearch(returnPath) }}
+                  state={{ from: returnPath || "/" }}
                   className="font-semibold text-amber-300 hover:text-amber-200"
                 >
                   Register here

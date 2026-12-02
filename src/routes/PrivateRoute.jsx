@@ -4,7 +4,7 @@ import useAuth from "../hooks/useAuth";
 import { authReturnSearch } from "../utils/authReturn";
 
 export default function PrivateRoute({ children }) {
-  const { user, isUserLoading } = useAuth();
+  const { user, firebaseUser, isUserLoading } = useAuth();
   const location = useLocation();
 
   
@@ -14,8 +14,9 @@ export default function PrivateRoute({ children }) {
     children
   ) : (
     <Navigate
-      to={{ pathname: "/login", search: authReturnSearch(`${location.pathname}${location.search}${location.hash}`) }}
+      to={{ pathname: firebaseUser ? "/verify-email" : "/login", search: authReturnSearch(`${location.pathname}${location.search}${location.hash}`) }}
       state={{ ...location.state, from: `${location.pathname}${location.search}${location.hash}` }}
+      replace
     />
   );
 }

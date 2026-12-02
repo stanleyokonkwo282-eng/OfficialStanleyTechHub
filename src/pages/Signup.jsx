@@ -8,8 +8,8 @@ import { motion } from "framer-motion";
 import HeadTag from "../components/common/HeadTag";
 import LoaderSpinner from "../components/common/LoaderSpinner";
 import useAuth from "../hooks/useAuth";
-import useAxiosSecure from "../hooks/useAxiosSecure";
-import handleUpload from "../utils/ImageUploadApi";
+import { rememberPendingSignup } from "../utils/pendingSignup";
+import { authReturnFromSearch, authReturnSearch, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
 
 const getFriendlySignupError = (error) => {
   const code = error?.code || "";
@@ -48,10 +48,10 @@ export default function Signup() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const axiosSecure = useAxiosSecure();
   const referralCode = searchParams.get("ref");
+  const returnPath = authReturnFromSearch(location.search) || safeAuthReturnPath(location.state?.from) || readAuthReturnPath();
 
-  const { userSignup, setUser, updateUserProfile, reloadAuthUser, isUserLoading } = useAuth();
+  const { userSignup, updateUserProfile, sendVerificationEmail, isUserLoading } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [photoPreview, setPhotoPreview] = useState("");
   const [photoFile, setPhotoFile] = useState(null);
@@ -94,69 +94,30 @@ export default function Signup() {
       const name = String(data.name || "").trim();
       const email = String(data.email || "").trim().toLowerCase();
       const password = String(data.password || "");
-      let photoURL = String(data.photoURL || "").trim();
+      const photoURL = String(data.photoURL || "").trim();
       if (!name) throw new Error("Please enter your full name.");
       if (!email) throw { code: "auth/missing-email" };
       if (password.length < 6) throw { code: "auth/weak-password" };
-      const userCredential = await userSignup(email, password); // Create user on firebase
-      // The file stays local until Firebase has created the account. Upload
-      // failure is non-blocking and the user can add a photo later.
-      if (photoFile) {
-        try { photoURL = await handleUpload(photoFile, userCredential.user); }
-        catch { toast.warn("Account created, but the photo could not be uploaded. Add it later from your profile."); }
-      }
-      // Photo is optional — never let a bad URL block account creation.
-      try {
-        await updateUserProfile(userCredential.user, name, photoURL || null); // Update user profile on firebase
-      } catch (profileErr) {
-        console.error("Firebase profile update failed (non-blocking):", profileErr);
-      }
-      try {
-        await userCredential.user.reload(); // Reload user to get updated profile
-      } catch {
-        /* non-blocking */
-      }
-      return { fbUser: userCredential.user, extra: { name, email, photoURL } };
+      const userCredential = await userSignup(email, password);
+      // Do not upload or create a Mongo account until email ownership has
+      // been verified. Never persist the password with the pending details.
+      rememberPendingSignup(userCredential.user.uid, { name, email, photoURL,
+        phone: data.phone, bio: data.bio, referralCode }, photoFile);
+      try { await updateUserProfile(userCredential.user, name, photoURL || null); }
+      catch { /* Details are also retained for verified account setup. */ }
+      let verificationSent = false;
+      try { verificationSent = (await sendVerificationEmail())?.sent === true; }
+      catch { /* The verification page offers a manual retry. */ }
+      return { verificationSent };
     },
-    onSuccess: async ({ fbUser, extra }) => {
-      sessionStorage.setItem("chub_justLoggedIn", "true");
-      // Save user in database on MongoDB.
-      // The backend createNewUser reads `referralCode` (the /signup?ref=CODE
-      // param) and applies the +50 referee / +100 referrer point bonuses, then
-      // auto-generates a fresh referral code for the new student.
-      // Premium LMS fields (phone, bio) are stored at signup so the profile,
-      // teacher application, and admin user table are pre-filled.
-      try {
-        await axiosSecure.post(`/users`, {
-          email: extra.email,
-          photoURL: extra.photoURL || fbUser.photoURL || null,
-          name: extra.name || fbUser.displayName,
-          phone: watch("phone") || undefined,
-          bio: watch("bio") || undefined,
-          referralCode: referralCode || undefined,
-        });
-      } catch (dbErr) {
-        // Account already exists in Firebase — a duplicate Mongo save must not
-        // block the user from continuing.
-        console.error("Mongo user save failed (non-blocking):", dbErr?.response?.data || dbErr?.message);
-      }
-
-      // Refresh context with the real Firebase + Mongo profile.
-      if (reloadAuthUser) {
-        await reloadAuthUser().catch(() => {});
-      } else {
-        setUser({ ...fbUser, displayName: extra.name, photoURL: extra.photoURL || fbUser.photoURL, role: "student" });
-      }
-      reset();
-      setPhotoPreview("");
-      setPhotoFile(null);
+    onSuccess: ({ verificationSent }) => {
+      try { sessionStorage.setItem("chub_justLoggedIn", "true"); } catch { /* optional */ }
+      rememberAuthReturnPath(returnPath);
+      reset(); setPhotoPreview(""); setPhotoFile(null);
       if (localPreviewRef.current) { URL.revokeObjectURL(localPreviewRef.current); localPreviewRef.current = ""; }
-      toast.success("Signup successful! Welcome to Creators Hub Academy 🎉");
-      if (location.state?.from) {
-        navigate(location.state.from);
-      } else {
-        navigate("/dashboard");
-      }
+      toast.info(verificationSent ? "Check your email to verify your account." : "Your sign-in was created. Send a verification email to continue.");
+      navigate({ pathname: "/verify-email", search: authReturnSearch(returnPath) }, { replace: true,
+        state: { verificationSent } });
     },
     onError: (error) => {
       console.error("[Signup failed]", error?.code, error?.message, error);
@@ -305,7 +266,7 @@ export default function Signup() {
                     disabled={signupMutation.isPending}
                     className="w-full rounded-md border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-semibold text-white transition hover:border-yellow-400 disabled:opacity-50"
                   >
-                    Choose image (uploaded after signup)
+                    Choose image (uploaded after email verification)
                   </button>
                   <input
                     ref={fileInputRef}
@@ -365,7 +326,7 @@ export default function Signup() {
           <p className="text-center text-sm text-gray-400 mt-4">
             Already have an account?{" "}
             <Link
-              to="/login"
+              to={{ pathname: "/login", search: authReturnSearch(returnPath) }}
               className="text-yellow-400 hover:underline font-semibold"
             >
               Log in

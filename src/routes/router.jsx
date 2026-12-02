@@ -4,6 +4,7 @@ import App from "../App";
 import Home from "../pages/Home";
 import Login from "../pages/Login";
 import Signup from "../pages/Signup";
+import VerifyEmail from "../pages/VerifyEmail";
 import Courses from "../pages/Courses";
 import CourseDetails from "../pages/student/CourseDetails";
 import CoursePlayer from "../pages/student/CoursePlayer";
@@ -90,6 +91,7 @@ const router = createBrowserRouter([
       { path: "/category/:category", element: <CategoryCourses /> },
       { path: "/login", element: <Login /> },
       { path: "/signup", element: <Signup /> },
+      { path: "/verify-email", element: <VerifyEmail /> },
       { path: "/reset-password", element: <ResetPassword /> },
       { path: "/verify/:certificateId", element: <VerifyCertificate /> },
       { path: "/verify", element: <VerifyCertificate /> },

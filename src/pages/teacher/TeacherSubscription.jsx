@@ -10,6 +10,9 @@ export default function TeacherSubscription() {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
   const [renewing, setRenewing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
+  const [cancellationMessage, setCancellationMessage] = useState("");
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["my-subscription", user?.email],
@@ -47,6 +50,19 @@ export default function TeacherSubscription() {
   const needsReview = needsTeacherReview(access, subscription, data?.user?.status || user?.status);
   const planDetails = isFreeGrant ? { label: "Admin-approved teacher access", price: "₦0", period: "No payment required" } : getPlanDetails(subscription?.plan || userSub?.plan);
   const startedAt = isFreeGrant ? access?.grantedAt || subscription?.startDate : subscription?.startDate;
+
+  const handleCancellation = async () => {
+    if (cancelling) return;
+    setCancelling(true); setCancellationMessage("");
+    try {
+      const result = await axiosSecure.post("/subscriptions/cancel");
+      setCancellationMessage(result.data?.message || "Cancellation request recorded. Please check separate provider billing with support.");
+      setShowCancelConfirmation(false);
+      await refetch();
+    } catch (error) {
+      setCancellationMessage(error?.response?.data?.message || "We could not confirm the request. Refresh and retry, or contact support. Your existing paid period is not shortened by this request.");
+    } finally { setCancelling(false); }
+  };
 
   const handleRenew = async () => {
     try {
@@ -129,11 +145,22 @@ export default function TeacherSubscription() {
                     Go to Teacher Dashboard
                   </a>
                   {!isFreeGrant && <p className="w-full text-sm text-zinc-400">
-                    {subscription?.autoRenew
-                      ? "This older plan is marked for automatic renewal. Its payment-provider billing status has not been confirmed; contact support before assuming billing has stopped."
-                      : "The app does not automatically renew this plan. Return here to renew manually after it expires. If you previously set up recurring billing with the payment provider, contact support to confirm its status."}
+                    {subscription?.cancelAtPeriodEnd
+                      ? "Your cancellation request is recorded; access remains active until the paid end date. This app does not cancel separate payment-provider recurring billing. Contact support to confirm or cancel it."
+                      : subscription?.autoRenew || subscription?.providerBillingReviewRequired
+                        ? "This older plan is marked for automatic renewal. Its payment-provider billing status has not been confirmed; contact support before assuming billing has stopped."
+                        : "The app does not automatically renew this plan. Return here to renew manually after it expires. If you previously set up recurring billing with the payment provider, contact support to confirm its status."}
                   </p>}
+                  {!isFreeGrant && !subscription?.cancelAtPeriodEnd && !showCancelConfirmation && <button type="button" onClick={() => setShowCancelConfirmation(true)} className="rounded-lg border border-zinc-600 px-5 py-2 text-sm font-semibold text-white hover:bg-zinc-800">Record cancellation request</button>}
                 </div>
+                {!isFreeGrant && showCancelConfirmation && <div className="mt-5 rounded-lg border border-amber-700 bg-amber-950/30 p-4 text-sm text-amber-100">
+                  <p>Paid access stays available until the current end date. This only records your request in the app; it does not stop separate provider-side recurring charges or issue a refund. Contact support to check or cancel provider billing.</p>
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <button type="button" onClick={handleCancellation} disabled={cancelling} className="rounded-lg bg-amber-400 px-4 py-2 font-bold text-black disabled:opacity-50">{cancelling ? "Recording…" : "Confirm cancellation request"}</button>
+                    <button type="button" onClick={() => setShowCancelConfirmation(false)} disabled={cancelling} className="rounded-lg border border-zinc-600 px-4 py-2 font-semibold text-white disabled:opacity-50">Keep subscription</button>
+                  </div>
+                </div>}
+                {cancellationMessage && <p role="status" className="mt-4 text-sm text-amber-200">{cancellationMessage} <a href="/contact" className="underline">Contact support</a></p>}
               </div>
             </div>
           ) : (

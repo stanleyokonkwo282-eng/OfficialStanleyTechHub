@@ -17,11 +17,11 @@ export default function Contact() {
         <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 md:p-8 space-y-6">
           <div>
             <h2 className="text-xl font-bold text-white mb-2">Email</h2>
-            <p className="text-gray-300">support@creatorshubacademy.com</p>
+            <a className="text-yellow-400 underline" href="mailto:support@creatorshubacademy.com">support@creatorshubacademy.com</a>
           </div>
           <div>
             <h2 className="text-xl font-bold text-white mb-2">WhatsApp</h2>
-            <p className="text-gray-300">+234 813 443 8808</p>
+            <a className="text-yellow-400 underline" href="https://wa.me/2348134438808" target="_blank" rel="noreferrer">+234 813 443 8808</a>
           </div>
           <div>
             <h2 className="text-xl font-bold text-white mb-2">Business Hours</h2>
@@ -34,39 +34,8 @@ export default function Contact() {
           </div>
 
           <div className="border-t border-zinc-800 pt-6">
-            <h2 className="text-xl font-bold text-white mb-4">Send us a message</h2>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                alert("Message sent! We will contact you shortly.");
-              }}
-              className="space-y-4"
-            >
-              <input
-                type="text"
-                placeholder="Your name"
-                required
-                className="w-full border border-zinc-700 bg-zinc-900 text-white placeholder-gray-400 px-4 py-3 rounded-lg focus:outline-none focus:border-yellow-400"
-              />
-              <input
-                type="email"
-                placeholder="Your email"
-                required
-                className="w-full border border-zinc-700 bg-zinc-900 text-white placeholder-gray-400 px-4 py-3 rounded-lg focus:outline-none focus:border-yellow-400"
-              />
-              <textarea
-                placeholder="How can we help?"
-                rows="5"
-                required
-                className="w-full border border-zinc-700 bg-zinc-900 text-white placeholder-gray-400 px-4 py-3 rounded-lg focus:outline-none focus:border-yellow-400"
-              />
-              <button
-                type="submit"
-                className="bg-yellow-400 text-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-500 transition"
-              >
-                Send Message
-              </button>
-            </form>
+            <h2 className="text-xl font-bold text-white mb-2">Account recovery</h2>
+            <p className="text-gray-300">Use the email or WhatsApp link above to contact support. Please do not send your password, one-time code or verification link. If you are recovering a purchase, keep the original payment reference and do not pay again.</p>
           </div>
         </div>
       </div>

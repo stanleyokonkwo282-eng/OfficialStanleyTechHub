@@ -1,15 +1,16 @@
 import { Navigate, useLocation } from "react-router";
 import LoaderDotted from "../components/common/LoaderDotted";
 import useAuth from "../hooks/useAuth";
+import { authReturnSearch } from "../utils/authReturn";
 
 export default function RoleBasedRoute({ children, allowedRoles = [] }) {
-  const { user, isUserLoading } = useAuth();
+  const { user, firebaseUser, isUserLoading } = useAuth();
   const location = useLocation();
 
   if (isUserLoading) return <LoaderDotted />;
 
   if (!user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <Navigate to={{ pathname: firebaseUser ? "/verify-email" : "/login", search: authReturnSearch(location) }} state={{ from: location }} replace />;
   }
 
   if (!allowedRoles.includes(user.role)) {

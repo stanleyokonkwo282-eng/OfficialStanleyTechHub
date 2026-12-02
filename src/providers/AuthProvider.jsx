@@ -2,8 +2,10 @@ import axios from "axios";
 import {
   confirmPasswordReset,
   createUserWithEmailAndPassword,
+  getAdditionalUserInfo,
   getRedirectResult,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -14,13 +16,21 @@ import {
 } from "firebase/auth";
 import { createContext, useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { auth, provider, hasFirebaseConfig } from "../../firebase.config";
+import { toast } from "react-toastify";
 import { revokeCallPushForLogout } from "../utils/callPush";
-import { fetchOwnAccountProfile, registerGoogleAccount } from "../utils/accountProfile";
+import { authReturnSearch } from "../utils/authReturn";
+import { loadVerifiedAccount } from "../utils/accountSetup";
+import { readPendingSignup } from "../utils/pendingSignup";
+import handleUpload from "../utils/ImageUploadApi";
 
 const AuthContext = createContext(null);
 
-const fetchMongoUser = (firebaseUser) =>
-  fetchOwnAccountProfile(axios, import.meta.env.VITE_BASE_URL, firebaseUser);
+const accountProfile = (firebaseUser, createIfMissing = false) => loadVerifiedAccount({
+  http: axios, baseUrl: import.meta.env.VITE_BASE_URL, firebaseUser, createIfMissing,
+  uploadPhoto: handleUpload, isCurrent: () => auth?.currentUser?.uid === firebaseUser.uid,
+});
+const snapshotFirebaseUser = (currentUser) => currentUser ? { ...currentUser, uid: currentUser.uid,
+  email: currentUser.email, emailVerified: currentUser.emailVerified === true } : null;
 
 const mergeMongoUser = (firebaseUser, dbUser) => {
   const profile = dbUser?.data || dbUser || {};
@@ -49,18 +59,29 @@ const AuthProvider = ({ children }) => {
   const [isUserLoading, setIsUserLoading] = useState(true);
   const [user, setUser] = useState(null);
   const [firebaseUser, setFirebaseUser] = useState(null);
+  const [accountError, setAccountError] = useState("");
+  const [accountMissing, setAccountMissing] = useState(false);
   // A slow response from signup/login must not overwrite a newer refresh or
   // another signed-in account's profile.
   const profileGeneration = useRef(0);
 
-  const syncGoogleProfile = useCallback(async (currentUser) => {
-    if (!currentUser?.email) return;
-    await registerGoogleAccount(axios, import.meta.env.VITE_BASE_URL, currentUser);
-    if (auth?.currentUser?.uid !== currentUser.uid) return;
+  const syncGoogleProfile = useCallback(async (currentUser, isNewFirebaseUser = false) => {
+    if (!currentUser?.email || currentUser.emailVerified !== true) return;
     const requestGeneration = ++profileGeneration.current;
-    const dbUser = await fetchMongoUser(currentUser);
-    if (auth?.currentUser?.uid !== currentUser.uid || profileGeneration.current !== requestGeneration) return;
-    setUser(mergeMongoUser(currentUser, dbUser));
+    try {
+      const { profile, photoNotice } = await accountProfile(currentUser, isNewFirebaseUser);
+      if (auth?.currentUser?.uid !== currentUser.uid || profileGeneration.current !== requestGeneration) return;
+      setAccountError(""); setAccountMissing(false);
+      setUser(mergeMongoUser(currentUser, profile));
+      if (photoNotice) toast.warn("Your account is ready, but your selected photo could not be saved. Add it later in your profile.");
+    } catch (error) {
+      if (auth?.currentUser?.uid === currentUser.uid && profileGeneration.current === requestGeneration) {
+        const missing = error?.response?.status === 404;
+        setUser(null); setAccountMissing(missing);
+        setAccountError(missing ? "We could not find an Academy profile for this email. If you have existing purchases or progress, contact support before creating a new profile." : "Could not load your Academy account. Please retry.");
+      }
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
@@ -75,7 +96,7 @@ const AuthProvider = ({ children }) => {
       try {
         const result = await getRedirectResult(auth);
         if (!result?.user?.email) return;
-        await syncGoogleProfile(result.user);
+        await syncGoogleProfile(result.user, getAdditionalUserInfo(result)?.isNewUser === true);
       } catch (error) {
         console.error("Google redirect sync failed:", error);
       }
@@ -94,15 +115,23 @@ const AuthProvider = ({ children }) => {
         // Never keep the previous account or its live call on screen while a
         // new account's profile is loading.
         setUser(null);
+        setAccountMissing(false);
         setIsUserLoading(!!currentUser);
       }
       lastUid = nextUid;
-      setFirebaseUser(currentUser || null);
+      setFirebaseUser(snapshotFirebaseUser(currentUser));
+      if (currentUser && currentUser.emailVerified !== true) {
+        // A Firebase session is not an Academy session until the email has
+        // been verified. Do not fetch or create an email-matched profile yet.
+        setUser(null); setAccountError(""); setAccountMissing(false); setIsUserLoading(false);
+        return;
+      }
       if (currentUser) {
         try {
-          const dbUser = await fetchMongoUser(currentUser);
+          const { profile } = await accountProfile(currentUser);
           if (!alive || generation !== requestGeneration || auth.currentUser?.uid !== nextUid || profileGeneration.current !== profileRequest) return;
-          const mergedUser = mergeMongoUser(currentUser, dbUser);
+          const mergedUser = mergeMongoUser(currentUser, profile);
+          setAccountError(""); setAccountMissing(false);
           setUser(mergedUser);
 
           // Notify admin about user login (once per session)
@@ -124,14 +153,18 @@ const AuthProvider = ({ children }) => {
           }
         } catch (error) {
           if (alive && generation === requestGeneration && auth.currentUser?.uid === nextUid && profileGeneration.current === profileRequest) {
-            console.error("Failed to fetch Mongo user:", error);
-            setUser(currentUser);
+            const missing = error?.response?.status === 404;
+            setUser(null); setAccountMissing(missing);
+            setAccountError(missing
+              ? "We could not find an Academy profile for this email. If you have existing purchases or progress, contact support before creating a new profile."
+              : "Could not load your Academy account. Please retry.");
           }
         } finally {
           if (alive && generation === requestGeneration && auth.currentUser?.uid === nextUid) setIsUserLoading(false);
         }
       } else {
         setUser(null);
+        setAccountError(""); setAccountMissing(false);
         setIsUserLoading(false);
       }
     });
@@ -171,7 +204,7 @@ const AuthProvider = ({ children }) => {
       const result = await signInWithPopup(auth, provider);
       if (result?.user?.email) {
         markJustLoggedIn();
-        await syncGoogleProfile(result.user).catch((error) => {
+        await syncGoogleProfile(result.user, getAdditionalUserInfo(result)?.isNewUser === true).catch((error) => {
           console.error("Google profile sync failed:", error?.message);
         });
       }
@@ -262,33 +295,63 @@ const AuthProvider = ({ children }) => {
     });
   };
 
-  const reloadAuthUser = useCallback(async () => {
+  const reloadAuthUser = useCallback(async (options = {}) => {
     if (!auth?.currentUser) return null;
+    const expectedUid = auth.currentUser.uid;
+    const requestGeneration = ++profileGeneration.current;
+    const current = () => auth?.currentUser?.uid === expectedUid && profileGeneration.current === requestGeneration;
     try {
-      const expectedUid = auth.currentUser.uid;
-      const requestGeneration = ++profileGeneration.current;
       await auth.currentUser.reload();
+      if (!current()) return null;
       const fresh = auth.currentUser;
-      if (!fresh || fresh.uid !== expectedUid || profileGeneration.current !== requestGeneration) return null;
-      setFirebaseUser({ ...fresh });
-      try {
-        const dbUser = await fetchMongoUser(fresh);
-        if (auth.currentUser?.uid !== expectedUid || profileGeneration.current !== requestGeneration) return null;
-        const merged = mergeMongoUser(fresh, dbUser);
-        setUser(merged);
-        return merged;
-      } catch {
-        if (auth.currentUser?.uid !== expectedUid || profileGeneration.current !== requestGeneration) return null;
-        setUser({ ...fresh });
-        return { ...fresh };
+      setFirebaseUser(snapshotFirebaseUser(fresh));
+      if (fresh.emailVerified !== true) {
+        setUser(null); setAccountError(""); setAccountMissing(false);
+        return null;
       }
+      // The cached ID token may still carry email_verified=false after the
+      // user follows a link in another tab. Force a fresh signed claim.
+      await fresh.getIdToken(true);
+      if (!current()) return null;
+      // A verified existing login must not silently create a replacement
+      // profile if legacy records cannot be found. New signup details are a
+      // same-tab indication, or the user can explicitly finish setup.
+      const createIfMissing = options?.createIfMissing === true || !!readPendingSignup(fresh.uid, fresh.email);
+      const { profile, photoNotice } = await accountProfile(fresh, createIfMissing);
+      if (!current()) return null;
+      const merged = mergeMongoUser(fresh, profile);
+      setAccountError(""); setAccountMissing(false); setUser(merged);
+      if (photoNotice) toast.warn("Your account is ready, but your selected photo could not be saved. Add it later in your profile.");
+      return merged;
     } catch (err) {
+      if (current()) {
+        const missing = err?.response?.status === 404;
+        setUser(null); setAccountMissing(missing);
+        setAccountError(missing ? "We could not find an Academy profile for this email. If you have existing purchases or progress, contact support before creating a new profile." : "Could not finish loading your Academy account. Please retry.");
+      }
       console.error("Failed to reload auth user:", err?.message);
       return null;
     }
   }, []);
 
-  const userLogout = useCallback(async () => {
+  const sendVerificationEmail = useCallback(async () => {
+    const current = auth?.currentUser;
+    if (!current?.email) throw new Error("Please sign in first.");
+    if (current.emailVerified === true) return { alreadyVerified: true };
+    const key = `academy:verification-sent:${current.uid}`;
+    let lastSent = 0;
+    try { lastSent = Number(sessionStorage.getItem(key) || 0); } catch { /* Storage is optional. */ }
+    if (lastSent && Date.now() - lastSent < 60000) {
+      const error = new Error("A verification email was just sent. Please wait a minute before sending another.");
+      error.code = "auth/too-many-requests";
+      throw error;
+    }
+    await sendEmailVerification(current);
+    try { sessionStorage.setItem(key, String(Date.now())); } catch { /* Storage is optional. */ }
+    return { sent: true };
+  }, []);
+
+  const userLogout = useCallback(async (options = {}) => {
     const logoutUser = auth?.currentUser;
     const logoutUid = logoutUser?.uid || null;
     const sameAccount = () => !auth || (auth.currentUser?.uid || null) === logoutUid;
@@ -311,6 +374,7 @@ const AuthProvider = ({ children }) => {
       }
     } catch (signOutErr) {
       console.error("Firebase signOut failed:", signOutErr.message);
+      throw signOutErr;
     }
     if (auth?.currentUser && auth.currentUser.uid !== logoutUid) return undefined;
 
@@ -338,7 +402,8 @@ const AuthProvider = ({ children }) => {
     // Hard reload guarantees all React caches (auth context, react-query) reset,
     // so no UI ever remains "logged in" after logout.
     if (!window.location.pathname.startsWith("/login")) {
-      window.location.href = "/login";
+      // Preserve payment-return paths even if sessionStorage is unavailable.
+      window.location.href = `/login${authReturnSearch(options?.returnTo)}`;
     }
     return undefined;
   }, [user]);
@@ -349,17 +414,20 @@ const AuthProvider = ({ children }) => {
       setUser,
       firebaseUser,
       isUserLoading,
+      accountError,
+      accountMissing,
       userSignup,
       userLogin,
       userLogout,
       loginWithGoogle,
       updateUserProfile,
       reloadAuthUser,
+      sendVerificationEmail,
       sendResetEmail,
       verifyResetCode,
       confirmReset,
     }),
-    [user, firebaseUser, isUserLoading, userLogout, reloadAuthUser, loginWithGoogle]
+    [user, firebaseUser, isUserLoading, accountError, accountMissing, userLogout, reloadAuthUser, sendVerificationEmail, loginWithGoogle]
   );
 
   return (

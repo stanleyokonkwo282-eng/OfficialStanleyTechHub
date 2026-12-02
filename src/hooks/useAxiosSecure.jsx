@@ -1,5 +1,6 @@
 import axios from "axios";
 import { auth } from "../../firebase.config";
+import { authReturnSearch, rememberAuthReturnPath } from "../utils/authReturn";
 
 const axiosSecure = axios.create({
   baseURL: import.meta.env.VITE_BASE_URL,
@@ -39,6 +40,14 @@ axiosSecure.interceptors.response.use(
 
     if (status === 403) {
       const code = error?.response?.data?.code;
+      if (code === "EMAIL_VERIFICATION_REQUIRED") {
+        if (!window.location.pathname.startsWith("/verify-email")) {
+          const path = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+          rememberAuthReturnPath(path);
+          window.location.assign(`/verify-email${authReturnSearch(path)}`);
+        }
+        return Promise.reject(error);
+      }
       if (code === "FORUM_ACCESS_REQUIRED") {
         window.dispatchEvent(new Event("academy:forum-access-changed"));
         return Promise.reject(error);
