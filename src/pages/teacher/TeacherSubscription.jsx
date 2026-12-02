@@ -129,7 +129,9 @@ export default function TeacherSubscription() {
                     Go to Teacher Dashboard
                   </a>
                   {!isFreeGrant && <p className="w-full text-sm text-zinc-400">
-                    Automatic billing is not enabled. Return here to renew manually after this subscription expires.
+                    {subscription?.autoRenew
+                      ? "This older plan is marked for automatic renewal. Its payment-provider billing status has not been confirmed; contact support before assuming billing has stopped."
+                      : "The app does not automatically renew this plan. Return here to renew manually after it expires. If you previously set up recurring billing with the payment provider, contact support to confirm its status."}
                   </p>}
                 </div>
               </div>

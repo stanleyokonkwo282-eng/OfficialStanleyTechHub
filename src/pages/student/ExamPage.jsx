@@ -105,6 +105,11 @@ export default function ExamPage() {
   const totalAttempts = attempts.length;
   const hasPassed = attempts.some((a) => a.passed);
   const isLocked = totalAttempts >= 2 && !hasPassed && !result;
+  const reviewAttempt = (attempt) => {
+    if (!attempt) return;
+    setResult({ ...attempt, attemptsLeft: Math.max(0, 2 - totalAttempts),
+      feedbackAvailable: attemptsData?.feedbackAvailable === true });
+  };
 
   // ── LOCKED SCREEN ──────────────────────────────────────────────
   if (isLocked) {
@@ -123,6 +128,15 @@ export default function ExamPage() {
             </span>
             . Please contact admin to reset your exam.
           </p>
+          {attemptsData?.feedbackAvailable && attempts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => reviewAttempt(attempts[attempts.length - 1])}
+              className="bg-yellow-400 text-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-500 mr-3"
+            >
+              Review Final Attempt
+            </button>
+          )}
           <button
             onClick={() => navigate(-1)}
             className="bg-zinc-700 text-white px-6 py-3 rounded-lg hover:bg-zinc-600"
@@ -299,10 +313,11 @@ export default function ExamPage() {
           </div>
 
           <button
-            onClick={() => setExamStarted(true)}
+            type="button"
+            onClick={() => hasPassed ? reviewAttempt([...attempts].reverse().find((attempt) => attempt.passed)) : setExamStarted(true)}
             className="w-full bg-yellow-400 text-black py-4 rounded-xl font-bold text-lg hover:bg-yellow-500 transition"
           >
-            {totalAttempts === 0 ? "Start Exam" : "Retake Exam"}
+            {hasPassed ? "View My Result" : totalAttempts === 0 ? "Start Exam" : "Retake Exam"}
           </button>
           <button
             onClick={() => navigate(-1)}
