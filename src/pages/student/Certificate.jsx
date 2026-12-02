@@ -14,6 +14,7 @@ export default function Certificate() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const certRef = useRef();
+  const autoImageAttempts = useRef(new Set());
   const [searchParams, setSearchParams] = useSearchParams();
   const paystackReference = searchParams.get("reference");
 
@@ -106,19 +107,34 @@ export default function Certificate() {
     },
   });
 
-  const generateCertImageMutation = useMutation({
-    mutationFn: async () => {
-      const res = await axiosSecure.get(`/certificates/${certificate._id}/generate-image`);
+  const {
+    mutate: generateCertImage,
+    isPending: isGeneratingCertificateImage,
+    isError: certificateImageGenerationFailed,
+  } = useMutation({
+    mutationFn: async (certificateId) => {
+      if (!certificateId) throw new Error("Certificate is not available yet");
+      const res = await axiosSecure.get(`/certificates/${certificateId}/generate-image`);
       return res.data;
     },
     onSuccess: () => {
       toast.success("Certificate generated!");
-      queryClient.invalidateQueries(["certificate", courseId, user?.email]);
+      queryClient.invalidateQueries({ queryKey: ["certificate", courseId, user?.email] });
     },
     onError: () => {
-      toast.error("Failed to generate certificate image.");
+      toast.error("Certificate image generation did not complete. You can retry here.");
     },
   });
+
+  const approvedCertificate = certData?.certificate;
+  useEffect(() => {
+    const certificateId = String(approvedCertificate?._id || "");
+    if (approvedCertificate?.paymentStatus !== "approved" || !approvedCertificate?.isVerified ||
+        approvedCertificate?.certificateImage || !certificateId || isGeneratingCertificateImage ||
+        autoImageAttempts.current.has(certificateId)) return;
+    autoImageAttempts.current.add(certificateId);
+    generateCertImage(certificateId);
+  }, [approvedCertificate, isGeneratingCertificateImage, generateCertImage]);
 
   useEffect(() => {
     if (paystackReference && user?.email && !paystackVerifyMutation.isPending && !paystackVerifyMutation.isSuccess && !paystackVerifyMutation.isError) {
@@ -228,7 +244,9 @@ export default function Certificate() {
               Certificate Pending
             </h2>
             <p className="text-gray-400 mb-6">
-              Your payment has been verified and your certificate is being designed. You will receive it here shortly.
+              {certificateImageGenerationFailed
+                ? "Your certificate image could not be prepared automatically. Retry generation below, or contact support if the issue continues."
+                : "Your payment is verified. We are preparing your certificate automatically."}
             </p>
             <div className="bg-zinc-900 rounded-xl p-4 mb-6">
               <p className="text-gray-400 text-sm">Certificate ID</p>
@@ -236,11 +254,11 @@ export default function Certificate() {
             </div>
             <div className="flex flex-col gap-3">
               <button
-                onClick={() => generateCertImageMutation.mutate()}
-                disabled={generateCertImageMutation.isPending}
+                onClick={() => generateCertImage(certificate._id)}
+                disabled={isGeneratingCertificateImage}
                 className="bg-yellow-400 text-black px-6 py-3 rounded-lg font-bold hover:bg-yellow-500 disabled:opacity-50"
               >
-                {generateCertImageMutation.isPending ? "Generating..." : "Generate Certificate Image"}
+                {isGeneratingCertificateImage ? "Generating..." : certificateImageGenerationFailed ? "Retry Certificate Generation" : "Generate Certificate Image"}
               </button>
               <p className="text-gray-500 text-sm">
                 If you have any questions, contact us on{" "}

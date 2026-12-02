@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import LoaderSpinner from "../components/common/LoaderSpinner";
 import useAxiosSecure from "../hooks/useAxiosSecure";
@@ -13,24 +13,35 @@ export default function VerifyCertificate() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const handleVerify = async () => {
-    const id = searchId.trim().toUpperCase();
+  const verifyCertificateId = useCallback(async (rawId) => {
+    const id = String(rawId || "").trim().toUpperCase();
     if (!id) { setError("Please enter a certificate ID"); return; }
     setLoading(true);
     setError("");
     setCertificate(null);
     try {
-      const res = await axiosSecure.get(`/certificates/verify/${id}`);
+      const res = await axiosSecure.get(`/certificates/verify/${encodeURIComponent(id)}`);
       setCertificate(res.data.certificate);
     } catch {
       setError("Certificate not found. Please check the ID and try again.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [axiosSecure]);
 
-  const completionDate = certificate
-    ? new Date(certificate.completionDate).toLocaleDateString("en-US", {
+  const handleVerify = () => verifyCertificateId(searchId);
+
+  // QR links include the ID, so verify immediately on arrival instead of
+  // merely pre-filling the search box and requiring another tap.
+  useEffect(() => {
+    if (!paramId) return;
+    const id = paramId.trim().toUpperCase();
+    setSearchId(id);
+    verifyCertificateId(id);
+  }, [paramId, verifyCertificateId]);
+
+  const issueDate = certificate
+    ? new Date(certificate.issuedAt || certificate.completionDate).toLocaleDateString("en-US", {
         year: "numeric", month: "long", day: "numeric",
       })
     : "";
@@ -108,7 +119,7 @@ export default function VerifyCertificate() {
                 </div>
                 <div>
                   <p className="text-gray-500 mb-1">Issue Date</p>
-                  <p className="text-white font-semibold">{completionDate}</p>
+                  <p className="text-white font-semibold">{issueDate}</p>
                 </div>
                 <div className="col-span-2">
                   <p className="text-gray-500 mb-1">Course Completed</p>
