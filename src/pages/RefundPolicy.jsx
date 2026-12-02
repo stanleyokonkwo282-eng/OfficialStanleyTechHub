@@ -1,4 +1,5 @@
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref } from "../utils/academyContactLinks";
 
 export default function RefundPolicy() {
   return (
@@ -37,7 +38,7 @@ export default function RefundPolicy() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">4. How to Request a Refund</h2>
             <p>
-              Contact our support team at support@creatorshubacademy.com with your order details and the reason for your request. We aim to respond within 3 business days.
+              Contact our support team at <a className="text-amber-400 underline" href={academyEmailHref("refund request")}>support@creatorshubacademy.com</a> with your order details and the reason for your request. We aim to respond within 3 business days.
             </p>
           </section>
 

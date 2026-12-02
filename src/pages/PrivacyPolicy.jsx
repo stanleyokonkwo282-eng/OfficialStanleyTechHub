@@ -1,4 +1,5 @@
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref } from "../utils/academyContactLinks";
 
 export default function PrivacyPolicy() {
   return (
@@ -16,7 +17,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">1. Data Controller</h2>
             <p>
-              Creators Hub Academy is operated by Stanley Chukwunonso Okonkwo, based in Lagos, Nigeria. For data protection enquiries, contact support@creatorshubacademy.com.
+              Creators Hub Academy is operated by Stanley Chukwunonso Okonkwo, based in Lagos, Nigeria. For data protection enquiries, contact <a className="text-amber-400 underline" href={academyEmailHref("data protection enquiry")}>support@creatorshubacademy.com</a>.
             </p>
           </section>
 
@@ -59,7 +60,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">6. Your Rights</h2>
             <p>
-              You have the right to access, correct, or request deletion of your personal data. Contact us at support@creatorshubacademy.com for any privacy-related requests.
+              You have the right to access, correct, or request deletion of your personal data. Contact us at <a className="text-amber-400 underline" href={academyEmailHref("privacy or personal-data request")}>support@creatorshubacademy.com</a> for any privacy-related requests.
             </p>
           </section>
 

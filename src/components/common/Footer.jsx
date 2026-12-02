@@ -30,7 +30,7 @@ export default function Footer() {
           <p className="text-gray-500 text-xs mt-2">
             Stanley Chukwunonso Okonkwo<br />
             Lagos, Nigeria<br />
-            support@creatorshubacademy.com
+            <a href={academyEmailHref("general support")} className="hover:text-yellow-400">support@creatorshubacademy.com</a>
           </p>
         </div>
 

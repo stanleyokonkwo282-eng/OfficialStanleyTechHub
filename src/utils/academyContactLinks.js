@@ -3,7 +3,7 @@ const SUPPORT_EMAIL = "support@creatorshubacademy.com";
 
 export function academyContactMessage(topic = "") {
   const subject = String(topic || "").trim();
-  return `Hi Stanley, I found you through Creators Hub Academy.${subject ? ` I'm contacting you about ${subject}.` : " I'm reaching out about: "}`;
+  return `Hi Stanley, I found you through Creators Hub Academy. I'm contacting you about ${subject || "[topic]"}.`;
 }
 
 export function academyWhatsAppHref(topic = "") {

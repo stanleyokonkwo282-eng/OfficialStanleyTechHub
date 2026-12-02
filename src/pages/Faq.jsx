@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { useState } from "react";
 import { FaMinus, FaPlus } from "react-icons/fa";
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref, academyWhatsAppHref } from "../utils/academyContactLinks";
 
 const faqs = [
   {
@@ -46,8 +47,12 @@ const faqs = [
   },
   {
     question: "How do I contact support?",
-    answer:
-      "Chat us on WhatsApp at +234 813 443 8808 or email support@creatorshubacademy.com. We typically respond within a few hours.",
+    answer: (
+      <span>
+        Chat us on <a className="text-yellow-400 underline" href={academyWhatsAppHref("general support")}>WhatsApp at +234 813 443 8808</a> or email{" "}
+        <a className="text-yellow-400 underline" href={academyEmailHref("general support")}>support@creatorshubacademy.com</a>. We typically respond within a few hours.
+      </span>
+    ),
   },
   {
     question: "Is my data safe?",

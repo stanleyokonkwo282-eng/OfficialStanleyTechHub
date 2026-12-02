@@ -1,4 +1,5 @@
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref } from "../utils/academyContactLinks";
 import { Cookie, ShieldCheck, Settings2 } from "lucide-react";
 import { CATEGORY_META, getConsent, openCookieSettings } from "../utils/cookieConsent";
 import { useState } from "react";
@@ -85,7 +86,7 @@ export default function CookiePolicy() {
           </section>
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">5. Contact</h2>
-            <p>Questions about cookies or your data? Email support@creatorshubacademy.com. You can also clear site data anytime in your browser settings.</p>
+            <p>Questions about cookies or your data? Email <a className="text-amber-400 underline" href={academyEmailHref("cookie or data enquiry")}>support@creatorshubacademy.com</a>. You can also clear site data anytime in your browser settings.</p>
           </section>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref } from "../utils/academyContactLinks";
 
 export default function TermsOfService() {
   return (
@@ -23,7 +24,7 @@ export default function TermsOfService() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">2. Operator</h2>
             <p>
-              Creators Hub Academy is operated by Stanley Chukwunonso Okonkwo, Lagos, Nigeria. For support, contact support@creatorshubacademy.com.
+              Creators Hub Academy is operated by Stanley Chukwunonso Okonkwo, Lagos, Nigeria. For support, contact <a className="text-amber-400 underline" href={academyEmailHref("terms of service support")}>support@creatorshubacademy.com</a>.
             </p>
           </section>
 
@@ -72,7 +73,7 @@ export default function TermsOfService() {
           <section>
             <h2 className="text-2xl font-bold text-white mb-2">9. Contact</h2>
             <p>
-              For questions about these terms, contact us at support@creatorshubacademy.com.
+              For questions about these terms, contact us at <a className="text-amber-400 underline" href={academyEmailHref("terms of service question")}>support@creatorshubacademy.com</a>.
             </p>
           </section>
         </div>

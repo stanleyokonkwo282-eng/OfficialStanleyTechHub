@@ -6,6 +6,7 @@ test("Academy contact messages identify the website source and preserve the topi
   const message = academyContactMessage("certificate payment support");
   assert.match(message, /found you through Creators Hub Academy/i);
   assert.match(message, /certificate payment support/i);
+  assert.match(academyContactMessage(), /about \[topic\]\.\s*$/);
 });
 
 test("WhatsApp links prefill the Academy source message", () => {
