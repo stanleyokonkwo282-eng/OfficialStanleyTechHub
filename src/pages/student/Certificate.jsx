@@ -67,7 +67,7 @@ export default function Certificate() {
         courseId,
         courseName: courseData?.course?.title,
         callbackUrl: `${window.location.origin}/dashboard/certificate/${courseId}`,
-      });
+      }, { timeout: 90000 });
       return res.data;
     },
     onSuccess: (data) => {
@@ -81,13 +81,18 @@ export default function Certificate() {
       }
     },
     onError: (error) => {
-      toast.error(error?.response?.data?.message || "Could not start payment. Please try again.");
+      const message = error?.response?.data?.message || (
+        error?.code === "ECONNABORTED"
+          ? "The payment service took too long to respond. No payment was taken. Please wait briefly and try again."
+          : "Could not start payment. Please try again."
+      );
+      toast.error(message);
     },
   });
 
   const paystackVerifyMutation = useMutation({
     mutationFn: async (reference) => {
-      const res = await axiosSecure.get(`/certificates/paystack/verify/${encodeURIComponent(reference)}`, { skipAuthRedirect: true });
+      const res = await axiosSecure.get(`/certificates/paystack/verify/${encodeURIComponent(reference)}`, { skipAuthRedirect: true, timeout: 90000 });
       return res.data;
     },
     onSuccess: async (data) => {
@@ -335,10 +340,12 @@ export default function Certificate() {
           disabled={paystackInitMutation.isPending}
           className="w-full py-4 bg-green-500 text-white rounded-xl font-bold text-lg hover:bg-green-600 disabled:opacity-50 mb-3"
         >
-          {paystackInitMutation.isPending ? "Starting payment..." : "💳 Pay ₦10,000 with Card (Instant)"}
+          {paystackInitMutation.isPending ? "Connecting securely to Paystack..." : "💳 Pay ₦10,000 with Card (Instant)"}
         </button>
         <p className="text-gray-500 text-xs text-center mb-8">
-          Secure payment via Paystack. Your certificate unlocks immediately after payment.
+          {paystackInitMutation.isPending
+            ? "Please keep this page open while we connect. You will not be charged until you complete checkout on Paystack."
+            : "Secure payment via Paystack. Your certificate unlocks immediately after payment."}
         </p>
 
         <div className="mt-6 text-center">
