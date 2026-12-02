@@ -19,7 +19,7 @@ test("WhatsApp links prefill the Academy source message", () => {
 test("Email links prefill a branded subject and message", () => {
   const url = new URL(academyEmailHref("course support"));
   assert.equal(url.protocol, "mailto:");
-  assert.equal(url.pathname, "support@creatorshubacademy.com");
+  assert.equal(url.pathname, "creatorshubacademy3@gmail.com");
   assert.match(url.searchParams.get("subject"), /Creators Hub Academy/i);
   assert.match(url.searchParams.get("body"), /found you through Creators Hub Academy/i);
   assert.match(url.searchParams.get("body"), /course support/i);
