@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "react-toastify";
@@ -11,6 +11,7 @@ export default function ExamPage() {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
@@ -50,6 +51,9 @@ export default function ExamPage() {
     },
     onSuccess: async (data) => {
       setResult(data);
+      // Refresh the attempt count so a retake shows the correct remaining
+      // number. Keep the just-submitted result visible even if this was final.
+      await queryClient.invalidateQueries({ queryKey: ["attempts", courseId, user?.email] });
       try {
         await axiosSecure.post("/notifications/exam-completed", {
           courseId,
@@ -100,7 +104,7 @@ export default function ExamPage() {
   const attempts = attemptsData?.attempts || [];
   const totalAttempts = attempts.length;
   const hasPassed = attempts.some((a) => a.passed);
-  const isLocked = totalAttempts >= 2 && !hasPassed;
+  const isLocked = totalAttempts >= 2 && !hasPassed && !result;
 
   // ── LOCKED SCREEN ──────────────────────────────────────────────
   if (isLocked) {
@@ -201,12 +205,17 @@ export default function ExamPage() {
             </button>
           </div>
 
-          {/* Answer Review */}
+          {/* Withhold per-question answers while a retake remains. */}
+          {result.feedbackAvailable === false ? (
+            <p role="status" className="rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-sm text-gray-300">
+              Your score is shown above. Detailed answers become available after you pass or complete your final attempt.
+            </p>
+          ) : <>
           <h3 className="text-xl font-bold mb-4 text-yellow-400">
             Answer Review
           </h3>
           <div className="space-y-4">
-            {result.answers.map((ans, i) => (
+            {(result.answers || []).map((ans, i) => (
               <div
                 key={i}
                 className={`rounded-xl p-4 border ${
@@ -237,6 +246,7 @@ export default function ExamPage() {
               </div>
             ))}
           </div>
+          </>}
         </div>
       </div>
     );
