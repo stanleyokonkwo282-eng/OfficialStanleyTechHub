@@ -14,6 +14,7 @@ import {
   FaArrowLeft,
 } from "react-icons/fa6";
 import HeadTag from "../components/common/HeadTag";
+import { academyWhatsAppHref } from "../utils/academyContactLinks";
 
 const fadeUp = {
   hidden: { opacity: 0, y: 36 },
@@ -84,7 +85,7 @@ export default function Portfolio() {
             <FaArrowLeft className="text-xs" /> Back to About
           </Link>
           <a
-            href="https://wa.me/2348134438808"
+            href={academyWhatsAppHref("portfolio, services, or partnership enquiry")}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-300 hover:text-white transition-colors px-4 py-2 rounded-xl bg-emerald-950/50 border border-emerald-500/30 hover:border-emerald-400/60"

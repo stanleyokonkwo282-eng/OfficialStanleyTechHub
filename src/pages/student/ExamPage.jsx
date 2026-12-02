@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
+import { academyWhatsAppHref } from "../../utils/academyContactLinks";
 
 export default function ExamPage() {
   const { courseId } = useParams();
@@ -144,7 +145,7 @@ export default function ExamPage() {
             Go Back
           </button>
           <a
-            href="https://wa.me/2348134438808"
+            href={academyWhatsAppHref("exam result or course support")}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 bg-green-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-green-700 mt-3"

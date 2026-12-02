@@ -1,4 +1,5 @@
 import HeadTag from "../components/common/HeadTag";
+import { academyEmailHref, academyWhatsAppHref } from "../utils/academyContactLinks";
 
 export default function Contact() {
   return (
@@ -10,18 +11,21 @@ export default function Contact() {
           path="/contact"
         />
         <h1 className="text-4xl font-black text-white mb-4">Contact Us</h1>
-        <p className="text-gray-400 mb-8">
+        <p className="text-gray-400 mb-3">
           Creators Hub Academy is operated by Stanley Chukwunonso Okonkwo. Reach out for support, partnerships, or general enquiries.
+        </p>
+        <p className="text-gray-500 text-sm mb-8">
+          The WhatsApp and email links start with a short note identifying Creators Hub Academy. Please review and send it; no message is sent automatically.
         </p>
 
         <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 md:p-8 space-y-6">
           <div>
             <h2 className="text-xl font-bold text-white mb-2">Email</h2>
-            <a className="text-yellow-400 underline" href="mailto:support@creatorshubacademy.com">support@creatorshubacademy.com</a>
+            <a className="text-yellow-400 underline" href={academyEmailHref("support, partnership, or general enquiry")}>support@creatorshubacademy.com</a>
           </div>
           <div>
             <h2 className="text-xl font-bold text-white mb-2">WhatsApp</h2>
-            <a className="text-yellow-400 underline" href="https://wa.me/2348134438808" target="_blank" rel="noreferrer">+234 813 443 8808</a>
+            <a className="text-yellow-400 underline" href={academyWhatsAppHref("support, partnership, or general enquiry")} target="_blank" rel="noreferrer">+234 813 443 8808</a>
           </div>
           <div>
             <h2 className="text-xl font-bold text-white mb-2">Business Hours</h2>

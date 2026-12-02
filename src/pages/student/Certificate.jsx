@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
+import { academyEmailHref, academyWhatsAppHref } from "../../utils/academyContactLinks";
 
 export default function Certificate() {
   const { courseId } = useParams();
@@ -140,7 +141,7 @@ export default function Certificate() {
           <p className="mt-4 break-all text-sm text-gray-400">Reference: <span className="font-mono text-white">{paystackReference}</span></p>
           {paystackVerifyMutation.isError && <p className="mt-3 text-sm text-amber-300">{paystackVerifyMutation.error?.response?.data?.message || "We could not verify this payment yet."}</p>}
           <button disabled={!user?.email || paystackVerifyMutation.isPending} onClick={() => paystackVerifyMutation.mutate(paystackReference)} className="mt-6 rounded-lg bg-yellow-400 px-6 py-3 font-bold text-black disabled:opacity-50">Retry verification</button>
-          <p className="mt-4 text-sm"><a className="text-green-400 underline" href="https://wa.me/2348134438808" target="_blank" rel="noreferrer">Contact support on WhatsApp</a></p>
+          <p className="mt-4 text-sm"><a className="text-green-400 underline" href={academyWhatsAppHref("certificate or payment support")} target="_blank" rel="noreferrer">Contact support on WhatsApp</a></p>
         </div>
       </div>
     );
@@ -243,8 +244,8 @@ export default function Certificate() {
               </button>
               <p className="text-gray-500 text-sm">
                 If you have any questions, contact us on{" "}
-                <a href="https://wa.me/2348134438808" className="text-green-400 underline">WhatsApp</a> or{" "}
-                <a href="mailto:support@creatorshubacademy.com" className="text-yellow-400 underline">Email</a>.
+                <a href={academyWhatsAppHref("certificate or payment support")} className="text-green-400 underline">WhatsApp</a> or{" "}
+                <a href={academyEmailHref("certificate or payment support")} className="text-yellow-400 underline">Email</a>.
               </p>
             </div>
           </div>
@@ -323,7 +324,7 @@ export default function Certificate() {
         </p>
 
         <div className="mt-6 text-center">
-          <a href="https://wa.me/2348134438808" target="_blank" rel="noreferrer" className="text-green-400 text-sm hover:underline">
+          <a href={academyWhatsAppHref("certificate or payment support")} target="_blank" rel="noreferrer" className="text-green-400 text-sm hover:underline">
             Need help? Contact us on WhatsApp
           </a>
         </div>

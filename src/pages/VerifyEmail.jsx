@@ -5,6 +5,7 @@ import HeadTag from "../components/common/HeadTag";
 import LoaderSpinner from "../components/common/LoaderSpinner";
 import useAuth from "../hooks/useAuth";
 import { authReturnFromSearch, authReturnSearch, clearAuthReturnPath, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
+import { academyEmailHref } from "../utils/academyContactLinks";
 
 const friendlyEmailError = (error) => {
   if (error?.code === "auth/too-many-requests") return "A verification email was recently requested or the limit was reached. Wait a few minutes, then try again.";
@@ -88,7 +89,7 @@ export default function VerifyEmail() {
         </div>}
         <div className="mt-8 border-t border-slate-200 pt-5 text-sm text-slate-600 dark:border-gray-700 dark:text-gray-400">
           <p><strong>Can’t access this mailbox?</strong> Contact Academy support for identity and account recovery. Do not create a replacement account or pay again while recovering purchases, balances or learning history. Never send support your password or verification link.</p>
-          <p className="mt-3"><a href="mailto:support@creatorshubacademy.com?subject=Academy%20account%20recovery" className="font-semibold text-blue-600 underline">Email support</a> · <Link to="/contact" className="font-semibold text-blue-600 underline">Other contact details</Link> · <Link to={{ pathname: "/login", search: authReturnSearch(returnPath) }} className="font-semibold text-blue-600 underline">Sign in</Link></p>
+          <p className="mt-3"><a href={academyEmailHref("account recovery")} className="font-semibold text-blue-600 underline">Email support</a> · <Link to="/contact" className="font-semibold text-blue-600 underline">Other contact details</Link> · <Link to={{ pathname: "/login", search: authReturnSearch(returnPath) }} className="font-semibold text-blue-600 underline">Sign in</Link></p>
         </div>
       </section>
     </main>

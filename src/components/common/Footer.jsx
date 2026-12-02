@@ -5,6 +5,7 @@ import logo from "../../assets/logo.png";
 import LanguageSwitcher from "./LanguageSwitcher";
 import FooterSocialLinks from "./FooterSocialLinks";
 import { openCookieSettings } from "../../utils/cookieConsent";
+import { academyEmailHref, academyWhatsAppHref } from "../../utils/academyContactLinks";
 
 export default function Footer() {
   return (
@@ -77,10 +78,10 @@ export default function Footer() {
           <h2 className="text-base font-bold mb-4 text-white uppercase tracking-wide">Contact</h2>
           <div className="space-y-3 text-sm text-gray-400">
             <p>+234 813 443 8808</p>
-            <p>support@creatorshubacademy.com</p>
+            <a href={academyEmailHref("general support")} className="hover:text-yellow-400">support@creatorshubacademy.com</a>
             <p>Monday – Friday, 9:00 AM – 6:00 PM (WAT)</p>
             <a
-              href="https://wa.me/2348134438808"
+              href={academyWhatsAppHref("general support")}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-semibold transition w-full justify-center"

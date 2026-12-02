@@ -6,10 +6,11 @@ import HeadTag from "../components/common/HeadTag";
 import { useEffect, useRef } from "react";
 import { toast } from "react-toastify";
 import { trackLinkView, trackLinkClick } from "../utils/linkTracker";
+import { academyEmailHref, academyWhatsAppHref } from "../utils/academyContactLinks";
 
 export default function About() {
   const phone = "+234 813 443 8808";
-  const waLink = "https://wa.me/2348134438808";
+  const waLink = academyWhatsAppHref("an enquiry about Creators Hub Academy");
 
   const fadeUp = {
     hidden: { opacity: 0, y: 32 },
@@ -220,7 +221,7 @@ export default function About() {
                   <a href={waLink} target="_blank" rel="noreferrer" className="flex items-center gap-2 hover:text-yellow-400 transition">
                     <FaPhone className="text-yellow-400" /> {phone}
                   </a>
-                  <a href="mailto:support@creatorshubacademy.com" className="flex items-center gap-2 hover:text-yellow-400 transition">
+                  <a href={academyEmailHref("about Creators Hub Academy")} className="flex items-center gap-2 hover:text-yellow-400 transition">
                     <FaEnvelope className="text-yellow-400" /> support@creatorshubacademy.com
                   </a>
               </div>
@@ -396,7 +397,7 @@ export default function About() {
             </Link>
 
             <motion.a
-              href="mailto:support@creatorshubacademy.com"
+              href={academyEmailHref("about Creators Hub Academy")}
               whileHover={{ y: -3 }}
               className="inline-flex items-center gap-2 text-gray-400 hover:text-yellow-400 transition-colors text-sm font-medium"
             >
@@ -431,7 +432,7 @@ export default function About() {
             <div className="bg-zinc-950 border border-zinc-800 rounded-2xl p-6 hover:border-yellow-400/50 transition">
               <FaEnvelope className="text-yellow-400 text-2xl mx-auto mb-3" />
               <p className="text-white font-semibold mb-1">Email</p>
-              <a href="mailto:support@creatorshubacademy.com" className="text-gray-400 hover:text-yellow-400 transition text-sm">
+              <a href={academyEmailHref("about Creators Hub Academy")} className="text-gray-400 hover:text-yellow-400 transition text-sm">
                 support@creatorshubacademy.com
               </a>
             </div>
