@@ -1,5 +1,6 @@
 import { fetchOwnAccountProfile, registerVerifiedAccount } from "./accountProfile.js";
 import { clearPendingSignup, clearPendingSignupPhoto, pendingSignupPhoto, readPendingSignup, rememberPendingSignup } from "./pendingSignup.js";
+import { readReferralAttribution } from "./referralAttribution.js";
 
 // Coalesce same-tab account creation while auth state and a verification
 // button are updating at the same time. Backend registration is also
@@ -59,7 +60,14 @@ export async function loadVerifiedAccount({ http, baseUrl, firebaseUser, createI
       } else photoNotice = true;
     }
     stillCurrent(isCurrent);
-    await registerVerifiedAccount(http, baseUrl, firebaseUser, { ...(pending || {}), photoURL });
+    const activeReferral = readReferralAttribution();
+    const signupDetails = {
+      ...(pending || {}),
+      photoURL,
+      referralCode: pending?.referralCode || activeReferral?.referralCode || "",
+      referralToken: pending?.referralToken || activeReferral?.token || "",
+    };
+    await registerVerifiedAccount(http, baseUrl, firebaseUser, signupDetails);
     stillCurrent(isCurrent);
     const profile = await fetchOwnAccountProfile(http, baseUrl, firebaseUser);
     stillCurrent(isCurrent);

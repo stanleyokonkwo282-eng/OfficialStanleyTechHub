@@ -295,15 +295,15 @@ export default function TeacherPayout() {
           <div className="mt-8 bg-zinc-950 border border-zinc-800 rounded-2xl p-6">
             <h3 className="text-xl font-bold text-white mb-4">Recent Transactions</h3>
             {transactions.length === 0 ? (
-              <p className="text-gray-400 text-center py-8">No transactions yet. Students will appear here after purchasing your courses.</p>
+              <p className="text-gray-400 text-center py-8">No transactions yet. Course purchases and referral commissions will appear here.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-zinc-800 text-gray-400">
                       <th className="text-left py-2">Date</th>
-                      <th className="text-left py-2">Student</th>
-                      <th className="text-left py-2">Course</th>
+                      <th className="text-left py-2">Student / Source</th>
+                      <th className="text-left py-2">Course / Activity</th>
                       <th className="text-right py-2">Amount</th>
                       <th className="text-right py-2">Your Earnings</th>
                     </tr>
@@ -312,8 +312,8 @@ export default function TeacherPayout() {
                     {transactions.slice(0, 10).map((tx) => (
                       <tr key={tx._id} className="border-b border-zinc-800/50">
                         <td className="py-3 text-gray-300">{new Date(tx.createdAt).toLocaleDateString()}</td>
-                        <td className="py-3 text-gray-300">{tx.studentEmail || "—"}</td>
-                        <td className="py-3 text-gray-300">{tx.courseTitle || "—"}</td>
+                        <td className="py-3 text-gray-300">{tx.type === "referral_commission" ? "Teacher referral" : tx.studentEmail || "—"}</td>
+                        <td className="py-3 text-gray-300">{tx.type === "referral_commission" ? `Referral commission · ${tx.courseTitle || "Course"}` : tx.courseTitle || "—"}</td>
                         <td className="py-3 text-right text-white">₦{tx.amount?.toLocaleString()}</td>
                         <td className="py-3 text-right text-green-400">₦{tx.teacherEarning?.toLocaleString()}</td>
                       </tr>

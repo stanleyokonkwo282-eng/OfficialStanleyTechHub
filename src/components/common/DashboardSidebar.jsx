@@ -145,7 +145,7 @@ export default function DashboardSidebar() {
         )}
         {user && (
           <NavLink to="/dashboard/referrals" className={linkStyle}>
-            <LinkTile title="My Referrals">
+            <LinkTile title={user?.role === "teacher" ? "Storefront & Referrals" : "My Referrals"}>
               <LuShare2 />
             </LinkTile>
           </NavLink>

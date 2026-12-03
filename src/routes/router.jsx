@@ -70,6 +70,7 @@ const TeacherPayout = lazyImport(() => import("../pages/teacher/TeacherPayout"))
 const TeacherSubscription = lazyImport(() => import("../pages/teacher/TeacherSubscription"));
 const TeacherSubscriptionReturn = lazyImport(() => import("../pages/teacher/TeacherSubscriptionReturn"));
 const PublicProfile = lazyImport(() => import("../pages/common/PublicProfile"));
+const Storefront = lazyImport(() => import("../pages/Storefront"));
 const ResetPassword = lazyImport(() => import("../pages/ResetPassword"));
 
 const router = createBrowserRouter([
@@ -88,6 +89,7 @@ const router = createBrowserRouter([
       { path: "/terms-of-service", element: <TermsOfService /> },
       { path: "/refund-policy", element: <RefundPolicy /> },
       { path: "/courses", element: <Courses /> },
+      { path: "/store/:referralCode", element: <Storefront /> },
       { path: "/category/:category", element: <CategoryCourses /> },
       { path: "/login", element: <Login /> },
       { path: "/signup", element: <Signup /> },

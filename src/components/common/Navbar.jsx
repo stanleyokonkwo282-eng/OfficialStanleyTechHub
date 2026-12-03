@@ -162,7 +162,7 @@ export default function Navbar() {
       {user && (
         <li className="md:hidden">
           <NavLink to="/dashboard/referrals" className={linkStyle}>
-            My Referrals
+            {user.role === "teacher" ? "Storefront & Referrals" : "My Referrals"}
           </NavLink>
         </li>
       )}
