@@ -1,18 +1,25 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import renderStars from "../../utils/renderStars";
+import { getReferralAttributionToken, registerTeacherReferralVisit } from "../../utils/referralAttribution";
 import { toast } from "react-toastify";
 
 const CourseDetails = () => {
   const { user } = useAuth();
   const axiosSecure = useAxiosSecure();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const referralCode = searchParams.get("ref");
   const navigate = useNavigate();
   const [selectedFormat, setSelectedFormat] = useState("video");
+
+  useEffect(() => {
+    if (referralCode) registerTeacherReferralVisit(referralCode).catch(() => {});
+  }, [referralCode]);
   const [enrolling, setEnrolling] = useState(false);
 
   const { data: course, isLoading: courseLoading } = useQuery({
@@ -71,9 +78,17 @@ const CourseDetails = () => {
   };
 
   const handleEnrollClick = async () => {
+    let referralToken = getReferralAttributionToken();
+    if (referralCode) {
+      const attribution = await registerTeacherReferralVisit(referralCode).catch(() => null);
+      // An explicit referral URL must not fall back to a different teacher's
+      // older browser attribution if its visit could not be registered.
+      referralToken = attribution?.token || "";
+    }
     if (!user) {
+      const returnPath = `/courses/${id}${referralCode ? `?ref=${encodeURIComponent(referralCode)}` : ""}`;
       navigate("/login", {
-        state: { from: `/courses/${id}` },
+        state: { from: returnPath },
       });
       return;
     }
@@ -95,7 +110,12 @@ const CourseDetails = () => {
     try {
       // Backend enrolls free courses (price 0) instantly, or initializes a
       // Paystack checkout charged at this course's actual price.
-      const res = await axiosSecure.post("/enroll", { courseId: id, format: effectiveFormat });
+      const res = await axiosSecure.post("/enroll", {
+        courseId: id,
+        format: effectiveFormat,
+        referralCode: referralCode || "",
+        referralToken,
+      });
       const data = res.data;
       if (data.success && data.free) {
         toast.success(data.message || "🎉 Enrolled! Start learning now.");

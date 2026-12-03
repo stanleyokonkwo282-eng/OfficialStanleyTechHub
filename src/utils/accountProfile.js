@@ -32,7 +32,7 @@ export async function registerVerifiedAccount(http, baseUrl, firebaseUser, detai
     photoURL: details.photoURL || firebaseUser.photoURL || "",
     name: details.name || firebaseUser.displayName || firebaseUser.email,
   };
-  for (const field of ["phone", "bio", "referralCode"]) {
+  for (const field of ["phone", "bio", "referralCode", "referralToken"]) {
     if (typeof details[field] === "string" && details[field]) payload[field] = details[field];
   }
   return http.post(`${baseUrl}/users`, payload, { headers, timeout: 20000 });

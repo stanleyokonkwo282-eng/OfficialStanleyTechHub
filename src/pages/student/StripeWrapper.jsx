@@ -6,6 +6,7 @@ import LoaderDotted from "../../components/common/LoaderDotted";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import { toast } from "react-toastify";
+import { getReferralAttributionToken, registerTeacherReferralVisit } from "../../utils/referralAttribution";
 
 const StripeWrapper = () => {
   const { user } = useAuth();
@@ -13,6 +14,7 @@ const StripeWrapper = () => {
   const [searchParams] = useSearchParams();
   const axiosSecure = useAxiosSecure();
   const reference = searchParams.get("reference");
+  const referralCode = searchParams.get("ref") || "";
   const [initiating, setInitiating] = useState(false);
   const [verificationError, setVerificationError] = useState("");
   const attemptedReference = useRef("");
@@ -149,8 +151,18 @@ const StripeWrapper = () => {
                   sessionStorage.setItem("enrollmentCourseId", id);
                   setInitiating(true);
                   try {
+                    let referralToken = getReferralAttributionToken();
+                    if (referralCode) {
+                      const attribution = await registerTeacherReferralVisit(referralCode).catch(() => null);
+                      referralToken = attribution?.token || "";
+                    }
                     // Per-course Paystack checkout (free courses enroll instantly)
-                    const res = await axiosSecure.post("/enroll", { courseId: id, format });
+                    const res = await axiosSecure.post("/enroll", {
+                      courseId: id,
+                      format,
+                      referralCode,
+                      referralToken,
+                    });
                     const data = res.data;
                     if (data.success && data.free) {
                       toast.success("🎉 Enrolled! This course is free.");

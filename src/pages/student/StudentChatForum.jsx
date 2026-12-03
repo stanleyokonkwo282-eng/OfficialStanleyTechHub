@@ -839,7 +839,10 @@ export default function StudentChatForum() {
       setErrorMessage("Your referral code is not available yet.");
       return;
     }
-    const referralLink = `${window.location.origin}/signup?ref=${encodeURIComponent(user.referralCode)}`;
+    const referralPath = user.role === "teacher"
+      ? `/store/${encodeURIComponent(user.referralCode)}`
+      : `/signup?ref=${encodeURIComponent(user.referralCode)}`;
+    const referralLink = `${window.location.origin}${referralPath}`;
     try {
       await navigator.clipboard.writeText(referralLink);
       setCopied(true);
@@ -953,8 +956,8 @@ export default function StudentChatForum() {
               {hasNegativeBalance && <p className="relative text-[10px] text-amber-200/90 font-semibold mt-2">Your recorded balance is negative. Contact support to review it before topping up.</p>}
               <div className="relative flex gap-2 mt-2.5">
                 {!unlimitedChat && <button onClick={() => setShowTopUpModal(true)} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-zinc-950 font-black text-[11px] tracking-wide transition shadow-lg shadow-amber-500/20">⚡ Top Up Points</button>}
-                <button onClick={copyReferral} disabled={!user?.referralCode} className={`px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-200 transition disabled:opacity-40 disabled:cursor-not-allowed ${unlimitedChat ? "flex-1" : ""}`} title={user?.referralCode ? "Copy your referral link" : "Your referral code is unavailable"}>
-                  {copied ? "Copied ✓" : "Invite"}
+                <button onClick={copyReferral} disabled={!user?.referralCode || (user?.role === "teacher" && user?.status !== "approved")} className={`px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-200 transition disabled:opacity-40 disabled:cursor-not-allowed ${unlimitedChat ? "flex-1" : ""}`} title={user?.role === "teacher" && user?.status !== "approved" ? "Storefront sharing is available after teacher approval" : user?.referralCode ? (user?.role === "teacher" ? "Copy your teacher storefront URL" : "Copy your referral link") : "Your referral code is unavailable"}>
+                  {copied ? "Copied ✓" : user?.role === "teacher" ? "Store" : "Invite"}
                 </button>
               </div>
             </div>

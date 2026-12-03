@@ -9,6 +9,7 @@ import HeadTag from "../components/common/HeadTag";
 import LoaderSpinner from "../components/common/LoaderSpinner";
 import useAuth from "../hooks/useAuth";
 import { rememberPendingSignup } from "../utils/pendingSignup";
+import { readReferralAttribution, registerTeacherReferralVisit } from "../utils/referralAttribution";
 import { authReturnFromSearch, authReturnSearch, readAuthReturnPath, rememberAuthReturnPath, safeAuthReturnPath } from "../utils/authReturn";
 
 const getFriendlySignupError = (error) => {
@@ -50,6 +51,10 @@ export default function Signup() {
   const [searchParams] = useSearchParams();
   const referralCode = searchParams.get("ref");
   const returnPath = authReturnFromSearch(location.search) || safeAuthReturnPath(location.state?.from) || readAuthReturnPath();
+
+  useEffect(() => {
+    if (referralCode) registerTeacherReferralVisit(referralCode).catch(() => {});
+  }, [referralCode]);
 
   const { userSignup, updateUserProfile, sendVerificationEmail, isUserLoading } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
@@ -101,8 +106,11 @@ export default function Signup() {
       const userCredential = await userSignup(email, password);
       // Do not upload or create a Mongo account until email ownership has
       // been verified. Never persist the password with the pending details.
+      const activeReferral = readReferralAttribution();
       rememberPendingSignup(userCredential.user.uid, { name, email, photoURL,
-        phone: data.phone, bio: data.bio, referralCode }, photoFile);
+        phone: data.phone, bio: data.bio,
+        referralCode: referralCode || activeReferral?.referralCode || "",
+        referralToken: activeReferral?.token || "" }, photoFile);
       try { await updateUserProfile(userCredential.user, name, photoURL || null); }
       catch { /* Details are also retained for verified account setup. */ }
       let verificationSent = false;

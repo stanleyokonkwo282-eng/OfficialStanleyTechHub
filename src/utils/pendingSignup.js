@@ -15,6 +15,7 @@ export function rememberPendingSignup(uid, data, photoFile = null) {
     bio: String(data?.bio || ""),
     photoURL: String(data?.photoURL || ""),
     referralCode: String(data?.referralCode || ""),
+    referralToken: String(data?.referralToken || ""),
     photoWasSelected: Boolean(photoFile || data?.photoWasSelected),
   };
   details.set(uid, safe);
