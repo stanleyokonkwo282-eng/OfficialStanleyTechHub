@@ -86,8 +86,8 @@ export default function CookieConsent() {
                 </button>
               </div>
               <p className="mt-1.5 text-sm text-zinc-400 leading-relaxed">
-                We use cookies to keep you logged in, remember your theme and progress, and
-                (with your permission) understand how learners use the Academy. Read our{" "}
+                We use essential storage to keep you logged in. With your permission, we remember your theme,
+                course progress, guide welcome and narration mute choice, and understand how learners use the Academy. Read our{" "}
                 <Link to="/privacy-policy" className="text-amber-400 hover:text-amber-300 underline underline-offset-2">Privacy Policy</Link>
                 {" "}and{" "}
                 <Link to="/cookie-policy" className="text-amber-400 hover:text-amber-300 underline underline-offset-2">Cookie Policy</Link>.

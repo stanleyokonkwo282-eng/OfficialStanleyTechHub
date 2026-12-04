@@ -47,7 +47,7 @@ export default function PrivacyPolicy() {
             <p>
               We use strictly-necessary cookies to run the platform (login, security) and —
               only with your consent — preference cookies (theme, resume-learning, remembered
-              email), analytics cookies (portfolio views, lesson usage) and marketing cookies
+              email, onboarding greeting history / in-tab tour progress, and guide narration mute choice), analytics cookies (portfolio views, lesson usage) and marketing cookies
               (referral attribution). You can accept, reject or customize at any time via the
               cookie banner or the Cookie Settings link in the footer. See our{" "}
               <a href="/cookie-policy" className="text-amber-400 hover:text-amber-300 underline underline-offset-2">

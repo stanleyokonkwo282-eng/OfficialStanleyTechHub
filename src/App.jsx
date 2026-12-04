@@ -7,6 +7,7 @@ import "./App.css";
 import Footer from "./components/common/Footer";
 import GoToTopButton from "./components/common/GoToTopButton";
 import CookieConsent from "./components/common/CookieConsent";
+import GuidedOnboarding from "./components/common/GuidedOnboarding";
 import Navbar from "./components/common/Navbar";
 import ErrorBoundary from "./components/common/ErrorBoundary";
 import { AuthProvider } from "./providers/AuthProvider";
@@ -27,6 +28,7 @@ function App() {
               <ToastContainer position="top-right" autoClose={3000} />
               <GoToTopButton />
               <CookieConsent />
+              <GuidedOnboarding />
               {/* Hidden host for the Google Translate widget (driven by LanguageSwitcher). */}
               <div id="chub-google-translate" aria-hidden="true" style={{ display: "none" }} />
             </ForumCallingProvider>

@@ -21,7 +21,7 @@ export const CATEGORY_META = {
   preferences: {
     label: "Preferences",
     description:
-      "Remembers your theme (dark/light), sound toggle, remembered email and where you left off in a course.",
+      "Remembers your theme (dark/light), sound toggle, remembered email, course progress, onboarding visit history and active tour, plus whether guide narration is muted.",
     locked: false,
   },
   analytics: {
