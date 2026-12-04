@@ -6,6 +6,7 @@ import ContentNotFound from "../components/common/ContentNotFound";
 import HeadTag from "../components/common/HeadTag";
 import LoaderDotted from "../components/common/LoaderDotted";
 import renderStars from "../utils/renderStars";
+import CoursePrice from "../components/common/CoursePrice";
 
 const fetchCourses = async ({ queryKey }) => {
   const [, { page, searchTerm, format }] = queryKey;
@@ -173,7 +174,7 @@ const AllCourses = () => {
 
               <div className="mt-4 pt-4 border-t border-zinc-800 flex justify-between items-center">
                 <div>
-                  <p className="text-green-400 font-bold text-lg">{Number(course.price) > 0 ? `₦${Number(course.price).toLocaleString()}` : "Free"}</p>
+                  <CoursePrice course={course} size="sm" />
                 </div>
                 <Link
                   to={`/courses/${course._id}`}

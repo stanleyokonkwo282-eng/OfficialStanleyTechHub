@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { toast } from "react-toastify";
 import Swal from "sweetalert2";
 import LoaderDotted from "../../components/common/LoaderDotted";
+import CoursePrice from "../../components/common/CoursePrice";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import UpdateCourse from "./UpdateCourse";
@@ -108,10 +109,10 @@ export default function TeachersCourses() {
                   <div className="mt-3">
                     <h3 className="text-lg font-bold">{course.title}</h3>
 
-                     <p className="mt-2">
-                       <span className="text-sm font-semibold">Price:</span> ₦
-                       {course.price || 5000}
-                     </p>
+                     <div className="mt-2">
+                       <span className="text-sm font-semibold">Price: </span>
+                       <CoursePrice course={course} size="sm" className="inline-flex align-middle" />
+                     </div>
 
                     <p className="mt-2">
                       <span className="font-semibold">Status:</span>{" "}

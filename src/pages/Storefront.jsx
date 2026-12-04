@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router";
 import HeadTag from "../components/common/HeadTag";
 import LoaderSpinner from "../components/common/LoaderSpinner";
 import { registerTeacherReferralVisit } from "../utils/referralAttribution";
+import CoursePrice from "../components/common/CoursePrice";
 
 const API_BASE = String(import.meta.env.VITE_BASE_URL || "").replace(/\/$/, "");
 const PAGE_SIZE = 12;
@@ -102,7 +103,6 @@ export default function Storefront() {
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {data.courses.map((course) => {
               const courseLink = `/courses/${course._id}?ref=${encodeURIComponent(teacher.referralCode)}`;
-              const price = Number(course.price) || 0;
               return (
                 <article key={course._id} className="flex flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 transition hover:-translate-y-0.5 hover:border-amber-400/60 hover:shadow-xl hover:shadow-amber-500/5">
                   <img
@@ -118,7 +118,7 @@ export default function Storefront() {
                     <h3 className="mt-2 text-xl font-bold leading-snug">{course.title}</h3>
                     <p className="mt-3 flex-1 text-sm leading-relaxed text-zinc-400">{String(course.description || "Explore this approved course.").slice(0, 150)}{String(course.description || "").length > 150 ? "…" : ""}</p>
                     <div className="mt-5 flex items-center justify-between border-t border-zinc-800 pt-4">
-                      <p className="text-lg font-black text-emerald-400">{price > 0 ? `₦${price.toLocaleString()}` : "Free"}</p>
+                      <CoursePrice course={course} size="sm" />
                       <Link to={courseLink} className="rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-bold text-black transition hover:bg-amber-300">View course</Link>
                     </div>
                     <p className="mt-3 text-xs text-zinc-500">{Number(course.totalEnrollments || 0).toLocaleString()} enrolled</p>

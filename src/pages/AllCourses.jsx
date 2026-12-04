@@ -7,6 +7,7 @@ import HeadTag from "../components/common/HeadTag";
 import LoaderDotted from "../components/common/LoaderDotted";
 import coursesFallback from "../data/coursesFallback";
 import renderStars from "../utils/renderStars";
+import CoursePrice from "../components/common/CoursePrice";
 
 const fetchCourses = async ({ queryKey }) => {
   const [, { page, searchTerm }] = queryKey;
@@ -139,7 +140,7 @@ const AllCourses = () => {
 
               <div className="mt-4 pt-4 border-t border-zinc-800 flex justify-between items-center">
                 <div>
-                  <p className="text-green-400 font-bold text-lg">{course.price ? `₦${Number(course.price).toLocaleString()}` : "Enroll"}</p>
+                  <CoursePrice course={course} size="sm" />
                 </div>
                 <Link
                   to={`/courses/${course._id}`}

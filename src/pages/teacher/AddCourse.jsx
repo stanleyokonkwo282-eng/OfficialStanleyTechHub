@@ -262,6 +262,9 @@ export default function AddCourse() {
                 Price is required
               </span>
             )}
+            <p className="text-zinc-500 text-xs mt-2">
+              This is the amount learners pay. Course pages show a separate estimated list price crossed out; checkout continues to use this amount.
+            </p>
           </div>
 
           <div>

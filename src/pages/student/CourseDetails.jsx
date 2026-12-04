@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import LoaderSpinner from "../../components/common/LoaderSpinner";
+import CoursePrice from "../../components/common/CoursePrice";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import renderStars from "../../utils/renderStars";
@@ -239,7 +240,7 @@ const CourseDetails = () => {
           <div>
             <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-6 sticky top-24 space-y-5">
               <div>
-                <p className="text-3xl font-bold text-green-400">{Number(course.price) > 0 ? `₦${Number(course.price).toLocaleString()}` : "Free"}</p>
+                <CoursePrice course={course} size="lg" />
                 <p className="text-gray-400 text-sm mt-1">
                   Full enrollment access — choose your format and start learning.
                 </p>

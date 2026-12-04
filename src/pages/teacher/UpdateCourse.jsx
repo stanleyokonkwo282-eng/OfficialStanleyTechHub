@@ -230,6 +230,9 @@ const UpdateCourse = ({ isOpen, setIsOpen, course, refetch }) => {
               {errors.price && (
                 <span className="text-red-400 text-sm">Price is required</span>
               )}
+              <p className="text-zinc-500 text-xs mt-2">
+                This remains the amount charged at checkout. Course pages show a separate estimated list price crossed out.
+              </p>
             </div>
 
           {/* Category */}
