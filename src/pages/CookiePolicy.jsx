@@ -11,6 +11,9 @@ const TABLE_ROWS = [
   { name: "cha_sound_enabled", purpose: "Remembers notification-sound toggle", expiry: "Persistent", category: "Preferences" },
   { name: "chub_remember_email", purpose: "Pre-fills your login email (Remember me)", expiry: "Persistent", category: "Preferences" },
   { name: "cha_last_memory", purpose: "Resume where you left off in a course", expiry: "Persistent", category: "Preferences" },
+  { name: "chub_onboarding_visit_v1:*", purpose: "Remembers the last visit date for personalized welcome greetings; keyed by Academy account or guest browser", expiry: "Persistent while Preferences are enabled", category: "Preferences" },
+  { name: "chub_onboarding_active_v1", purpose: "Resumes an in-progress guided tour in this browser tab", expiry: "Session while Preferences are enabled", category: "Preferences" },
+  { name: "chub_onboarding_muted_v1", purpose: "Remembers whether guided narration is muted", expiry: "Persistent while Preferences are enabled", category: "Preferences" },
   { name: "chub_portfolioLink_events", purpose: "Counts portfolio page views / clicks", expiry: "Persistent", category: "Analytics" },
   { name: "YouTube (youtube-nocookie)", purpose: "Plays lesson videos privacy-enhanced", expiry: "Session", category: "Analytics" },
 ];
