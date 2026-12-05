@@ -8,11 +8,14 @@ import CoursePrice from "../../components/common/CoursePrice";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import UpdateCourse from "./UpdateCourse";
+import ManageLessonResourcesModal from "../../components/teacher/ManageLessonResourcesModal";
 
 export default function TeachersCourses() {
   const [page, setPage] = useState(1);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [selectedCourse, setSelectedCourse] = useState(null);
+  const [isResourcesModalOpen, setIsResourcesModalOpen] = useState(false);
+  const [selectedResourcesCourse, setSelectedResourcesCourse] = useState(null);
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const axiosSecure = useAxiosSecure();
@@ -60,6 +63,11 @@ export default function TeachersCourses() {
   const handleEdit = (course) => {
     setSelectedCourse(course);
     setIsUpdateModalOpen(true);
+  };
+
+  const handleManageResources = (course) => {
+    setSelectedResourcesCourse(course);
+    setIsResourcesModalOpen(true);
   };
 
   const handleNextPage = () => {
@@ -137,6 +145,12 @@ export default function TeachersCourses() {
                         Update
                       </button>
                       <button
+                        className="flex-1 min-w-[80px] px-3 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-black transition-all duration-200 shadow-md"
+                        onClick={() => handleManageResources(course)}
+                      >
+                        PDFs & Assets
+                      </button>
+                      <button
                         onClick={() => handleDelete(course._id)}
                         className="flex-1 min-w-[80px] px-3 py-2 text-xs font-bold rounded-lg bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-600 hover:to-red-700 text-white transition-all duration-200 shadow-md"
                       >
@@ -189,6 +203,11 @@ export default function TeachersCourses() {
         isOpen={isUpdateModalOpen}
         setIsOpen={setIsUpdateModalOpen}
         refetch={refetch}
+      />
+      <ManageLessonResourcesModal
+        course={selectedResourcesCourse}
+        isOpen={isResourcesModalOpen}
+        setIsOpen={setIsResourcesModalOpen}
       />
     </>
   );
