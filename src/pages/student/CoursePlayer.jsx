@@ -9,6 +9,7 @@ import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
 import PremiumCourseReader from "../../components/common/PremiumCourseReader";
 import { getVimeoId, getVideoProvider } from "../../utils/VideoPlayerApi";
+import { findResumeLesson, getResumePosition, shouldPersistVideoProgress, shouldSeekToResume } from "../../utils/videoResume";
 
 export default function CoursePlayer() {
   const { courseId } = useParams();
@@ -20,9 +21,12 @@ export default function CoursePlayer() {
   const [activeLesson, setActiveLesson] = useState(null);
   const [expandedModules, setExpandedModules] = useState({});
   const playerRef = useRef(null);
+  const playerReadyRef = useRef(false);
   const watchInterval = useRef(null);
   const completedRef = useRef(false);
   const lastKnownTime = useRef(0);
+  const lastProgressSaveAtRef = useRef(0);
+  const resumeSeekKeyRef = useRef(null);
   const playerContainerId = "youtube-player-container";
 
   const persistWatchState = useCallback(() => {
@@ -35,6 +39,7 @@ export default function CoursePlayer() {
       const duration = Number(playerRef.current.getDuration()) || 0;
       const percent = duration > 0 ? Math.min(100, Math.round((currentTime / duration) * 100)) : 0;
       if (currentTime > 0) {
+        lastProgressSaveAtRef.current = Date.now();
         updateLastWatchedMutationRef.current.mutate({
           lessonId: activeLesson._id,
           lastPosition: Math.floor(currentTime),
@@ -47,9 +52,8 @@ export default function CoursePlayer() {
   }, [activeLesson, user?.email]);
 
   // Resume state from the server so learners pick up exactly where they stopped
-  // (even across devices / sessions). Maps lessonId -> lastPosition seconds.
-  const resumePositionsRef = useRef({});
-  const { data: resumeData } = useQuery({
+  // (even across devices / sessions).
+  const { data: resumeData, isFetched: resumeDataFetched, isFetching: resumeDataFetching } = useQuery({
     queryKey: ["resume-state", courseId, user?.email],
     queryFn: async () => {
       const res = await axiosSecure.get(`/lessons/resume/${courseId}/${user?.email}`);
@@ -57,12 +61,6 @@ export default function CoursePlayer() {
     },
     enabled: !!user?.email,
   });
-
-  useEffect(() => {
-    if (resumeData?.lessonId && Number.isFinite(resumeData.lastPosition)) {
-      resumePositionsRef.current[String(resumeData.lessonId)] = Number(resumeData.lastPosition) || 0;
-    }
-  }, [resumeData]);
   const apiLoadedRef = useRef(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [playerInitToken, setPlayerInitToken] = useState(0);
@@ -258,19 +256,12 @@ export default function CoursePlayer() {
 
   // --- Initialize player when activeLesson changes ---
   useEffect(() => {
-    if (!activeLesson || !window.YT) return;
+    if (!activeLesson) return;
 
-    const youtubeId = getYouTubeId(activeLesson.videoUrl);
-    if (!youtubeId) {
-      setVideoError(true);
-      return;
+    if (watchInterval.current) {
+      clearInterval(watchInterval.current);
+      watchInterval.current = null;
     }
-    setVideoError(false);
-    setWatchPercent(0);
-    completedRef.current = false;
-    lastKnownTime.current = 0;
-
-    // Cleanup previous player instance if it exists
     if (playerRef.current && playerRef.current.destroy) {
       try {
         playerRef.current.destroy();
@@ -280,26 +271,34 @@ export default function CoursePlayer() {
       playerRef.current = null;
     }
 
+    playerReadyRef.current = false;
+    setPlayerReady(false);
+    lastProgressSaveAtRef.current = 0;
+    resumeSeekKeyRef.current = null;
+    const youtubeId = getYouTubeId(activeLesson.videoUrl);
+    if (!youtubeId) {
+      setVideoError(true);
+      setWatchPercent(0);
+      return;
+    }
+
+    setVideoError(false);
+    setWatchPercent(0);
+    completedRef.current = false;
+    lastKnownTime.current = 0;
+
     // Create new player with safe parameters
     const onPlayerReady = (event) => {
-      setPlayerReady(true);
+      playerReadyRef.current = true;
       playerRef.current = event.target;
-      // Resume exactly where the student stopped (server-tracked position).
-      const saved = resumePositionsRef.current[String(activeLesson._id)] || activeLesson.lastWatchedTime || 0;
-      if (saved > 0) {
-        setTimeout(() => {
-          try {
-            event.target.seekTo(saved, true);
-            lastKnownTime.current = saved;
-          } catch (err) {
-            console.debug("Seek to resume position failed:", err);
-          }
-        }, 300);
-      }
+      lastProgressSaveAtRef.current = Date.now();
+      setPlayerReady(true);
     };
 
     const onPlayerError = (event) => {
       console.error("YouTube Player Error:", event.data);
+      playerReadyRef.current = false;
+      setPlayerReady(false);
       setVideoError(true);
       toast.error("Video playback failed. Please try again or contact support.");
     };
@@ -308,7 +307,7 @@ export default function CoursePlayer() {
       if (event.data === window.YT.PlayerState.PLAYING) {
         if (watchInterval.current) clearInterval(watchInterval.current);
         watchInterval.current = setInterval(() => {
-          if (playerRef.current && playerReady && !completedRef.current && playerRef.current.getCurrentTime) {
+          if (playerRef.current && playerReadyRef.current && !completedRef.current && playerRef.current.getCurrentTime) {
             let currentTime = playerRef.current.getCurrentTime();
             const duration = playerRef.current.getDuration();
             const maxAllowedAdvance = 5;
@@ -337,9 +336,11 @@ export default function CoursePlayer() {
             if (currentTime > 0) lastKnownTime.current = currentTime;
             const percent = (currentTime / duration) * 100;
             setWatchPercent(Math.min(100, percent));
-            // Persist precise position continuously (throttled) so "continue where
-            // you stopped" works down to the second.
-            if (Math.floor(currentTime) % 5 === 0 && currentTime > 0) {
+            // Persist every five seconds of wall-clock playback. Checking for an
+            // exact video second (e.g. modulo 5) can miss saves between polls.
+            const now = Date.now();
+            if (shouldPersistVideoProgress(currentTime, lastProgressSaveAtRef.current, now)) {
+              lastProgressSaveAtRef.current = now;
               updateLastWatchedMutationRef.current.mutate({
                 lessonId: activeLesson._id,
                 lastPosition: Math.floor(currentTime),
@@ -356,11 +357,12 @@ export default function CoursePlayer() {
         }, 2000);
       } else if (event.data === window.YT.PlayerState.PAUSED || event.data === window.YT.PlayerState.ENDED) {
         if (watchInterval.current) clearInterval(watchInterval.current);
-        if (playerRef.current && playerReady && playerRef.current.getCurrentTime) {
+        if (playerRef.current && playerReadyRef.current && playerRef.current.getCurrentTime) {
           const currentTime = playerRef.current.getCurrentTime();
           const duration = playerRef.current.getDuration();
           const percent = duration > 0 ? Math.min(100, Math.round((currentTime / duration) * 100)) : 0;
           if (currentTime > 0) {
+            lastProgressSaveAtRef.current = Date.now();
             updateLastWatchedMutationRef.current.mutate({
               lessonId: activeLesson._id,
               lastPosition: Math.floor(currentTime),
@@ -379,11 +381,15 @@ export default function CoursePlayer() {
     const createPlayer = () => {
       const container = document.getElementById(playerContainerId);
       if (!container) {
+        playerReadyRef.current = false;
+        setPlayerReady(false);
         setVideoError(true);
         return false;
       }
 
       try {
+        playerReadyRef.current = false;
+        setPlayerReady(false);
         const newPlayer = new window.YT.Player(playerContainerId, {
           videoId: youtubeId,
           host: "https://www.youtube-nocookie.com",
@@ -399,10 +405,11 @@ export default function CoursePlayer() {
           events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError },
         });
         playerRef.current = newPlayer;
-        setPlayerReady(false);
         return true;
       } catch (err) {
         console.error("Failed to create YouTube player:", err);
+        playerReadyRef.current = false;
+        setPlayerReady(false);
         setVideoError(true);
         return false;
       }
@@ -444,10 +451,13 @@ export default function CoursePlayer() {
 
     return () => {
       if (retryInterval) clearInterval(retryInterval);
-      if (watchInterval.current) clearInterval(watchInterval.current);
+      if (watchInterval.current) {
+        clearInterval(watchInterval.current);
+        watchInterval.current = null;
+      }
+      persistWatchState();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeLesson, playerInitToken]);
+  }, [activeLesson, playerInitToken, persistWatchState]);
 
   // --- Save progress when the student leaves the lesson page or tab ---
   useEffect(() => {
@@ -522,35 +532,64 @@ export default function CoursePlayer() {
     }, {}) || {};
   }, [lessonsData?.lessons]);
 
-  const handleSelectLesson = useCallback((lesson) => {
-    if (watchInterval.current) clearInterval(watchInterval.current);
-    if (playerRef.current && playerRef.current.stopVideo) playerRef.current.stopVideo();
-    
-    if (playerRef.current && playerReady && activeLesson && playerRef.current.getCurrentTime) {
-      try {
-        const currentTime = playerRef.current.getCurrentTime();
-        const duration = playerRef.current.getDuration();
-        const percent = duration > 0 ? Math.min(100, Math.round((currentTime / duration) * 100)) : 0;
-        if (currentTime > 0) {
-          updateLastWatchedMutationRef.current.mutate({
-            lessonId: activeLesson._id,
-            lastPosition: Math.floor(currentTime),
-            progressPercent: percent,
-          });
+  // If this learner has prior progress, reopen the lesson they last watched.
+  // Wait for both requests so the first lesson is not selected before resume data arrives.
+  useEffect(() => {
+    if (activeLesson || !resumeDataFetched || resumeDataFetching || !lessonsData?.lessons?.length) return;
+    const savedLesson = findResumeLesson(lessonsData.lessons, resumeData);
+    if (!savedLesson) return;
+    setActiveLesson(savedLesson);
+    setExpandedModules((prev) => ({ ...prev, [savedLesson.moduleNumber]: true }));
+  }, [activeLesson, lessonsData?.lessons, resumeData, resumeDataFetched, resumeDataFetching]);
+
+  // Apply the saved position only when both the player and server resume state
+  // are ready. This handles the network race where YT.onReady fires first.
+  useEffect(() => {
+    if (!activeLesson || !playerReady || !playerRef.current?.seekTo) return;
+    const savedPosition = getResumePosition(resumeData, activeLesson);
+    if (savedPosition <= 0) return;
+
+    const seekKey = `${String(activeLesson._id)}:${Math.floor(savedPosition)}`;
+    if (resumeSeekKeyRef.current === seekKey) return;
+    const player = playerRef.current;
+    const timeout = setTimeout(() => {
+      if (playerRef.current !== player) return;
+      const currentTime = Number(player.getCurrentTime?.()) || 0;
+      if (shouldSeekToResume(currentTime, savedPosition)) {
+        try {
+          player.seekTo(savedPosition, true);
+          lastKnownTime.current = savedPosition;
+        } catch (err) {
+          console.debug("Seek to resume position failed:", err);
         }
-      } catch (err) {
-        console.debug("Error saving watch time on lesson switch:", err);
+      } else if (currentTime > 0) {
+        lastKnownTime.current = currentTime;
       }
+      lastProgressSaveAtRef.current = Date.now();
+      resumeSeekKeyRef.current = seekKey;
+    }, 300);
+
+    return () => clearTimeout(timeout);
+  }, [activeLesson, playerReady, resumeData]);
+
+  const handleSelectLesson = useCallback((lesson) => {
+    if (watchInterval.current) {
+      clearInterval(watchInterval.current);
+      watchInterval.current = null;
     }
-    
+    if (playerRef.current && playerRef.current.stopVideo) playerRef.current.stopVideo();
+
     setVideoError(false);
+    playerReadyRef.current = false;
     setPlayerReady(false);
     setActiveLesson(lesson);
     setWatchPercent(0);
     completedRef.current = false;
     lastKnownTime.current = 0;
+    lastProgressSaveAtRef.current = 0;
+    resumeSeekKeyRef.current = null;
     setDrawerOpen(false);
-  }, [activeLesson, playerReady]);
+  }, []);
 
   const goToNextLesson = useCallback(() => {
     if (!lessonsData?.lessons || !activeLesson) return;
