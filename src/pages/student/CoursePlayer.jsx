@@ -7,7 +7,7 @@ import LoaderSpinner from "../../components/common/LoaderSpinner";
 import AiAssistant from "../../components/common/AiAssistant";
 import useAuth from "../../hooks/useAuth";
 import useAxiosSecure from "../../hooks/useAxiosSecure";
-import PremiumCourseReader from "../../components/common/PremiumCourseReader";
+import LessonPdfViewer from "../../components/common/LessonPdfViewer";
 import { getVimeoId, getVideoProvider } from "../../utils/VideoPlayerApi";
 import { findResumeLesson, getResumePosition, shouldPersistVideoProgress, shouldSeekToResume } from "../../utils/videoResume";
 
@@ -728,7 +728,7 @@ export default function CoursePlayer() {
                     onClick={() => setSelectedFormat('reading')} 
                     className={`tab flex-1 gap-2 ${selectedFormat === 'reading' ? 'tab-active font-semibold' : ''}`}
                   >
-                    📄 PDF Document Summary
+                    📄 PDF Document
                   </button>
                   <button 
                     onClick={() => setSelectedFormat('assets')} 
@@ -809,22 +809,20 @@ export default function CoursePlayer() {
                      )}
                    </div>
                  ) : selectedFormat === 'reading' ? (
-                   <PremiumCourseReader
-                     title={activeLesson?.lessonTitle || "Course Document"}
-                     lessonTitle={activeLesson?.lessonTitle}
+                   <LessonPdfViewer
+                     lessonTitle={activeLesson?.lessonTitle || "Lesson document"}
                      moduleNumber={activeLesson?.moduleNumber}
                      lessonNumber={activeLesson?.lessonNumber}
-                     duration={activeLesson?.duration}
                      pdfUrl={activeLesson?.pdfUrl}
                    />
                  ) : (
                    <div className="w-full bg-zinc-900 rounded-xl p-6 mb-4">
                      <h3 className="text-lg font-bold text-white mb-4">🧩 Assets & Code</h3>
-                     {activeLesson?.assets?.length === 0 ? (
+                     {!Array.isArray(activeLesson?.assets) || activeLesson.assets.length === 0 ? (
                        <p className="text-gray-400 text-center py-8">No assets available for this lesson yet.</p>
                      ) : (
                        <div className="space-y-4">
-                         {activeLesson?.assets?.map((asset, idx) => (
+                         {activeLesson.assets.map((asset, idx) => (
                            <div key={asset._id || idx} className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
                              <div className="flex items-center justify-between mb-2">
                                <div>
@@ -849,10 +847,11 @@ export default function CoursePlayer() {
                                {asset.type === "download" && (
                                  <a
                                    href={asset.content}
-                                   download
+                                   target="_blank"
+                                   rel="noreferrer"
                                    className="px-4 py-2 bg-amber-400 text-black rounded-lg font-semibold text-xs hover:bg-amber-300 transition"
                                  >
-                                   Download
+                                   Open / Download
                                  </a>
                                )}
                                {asset.type === "github" && (
